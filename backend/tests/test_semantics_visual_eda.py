@@ -262,9 +262,9 @@ def test_healthy_schema_check_runs_once(client, monkeypatch):
     original = session.migration_message
     calls = []
 
-    def check(connection):
+    def check(connection, settings=None):
         calls.append(1)
-        return original(connection)
+        return original(connection, settings)
 
     monkeypatch.setattr(session, "migration_message", check)
     client.get("/api/v1/projects")

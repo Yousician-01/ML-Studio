@@ -2,8 +2,8 @@
 
 ## Status
 
-**Proposed.** v0.6 Commit 01 research/spike, not a production installer or npm
-release. Windows-only experiment evidence does not certify the other targets.
+**Proposed.** v0.6 Commit 01 research and Commit 02 prepared-runtime implementation,
+not a production installer or npm release. Windows-only runtime evidence does not certify the other targets.
 `@ml-studio/cli` is a provisional name; availability and scope ownership are
 unverified. No package, tag or release is published by this work.
 
@@ -302,3 +302,36 @@ Open decisions: package ownership, artifact host/trust root, direct Python archi
 versus pinned uv-assisted provisioning, fully offline wheelhouse delivery granularity,
 Node versions, custom API endpoints/ports, stable CLI state transition and historic
 runtime retention policy. No auto-update policy is accepted by this ADR.
+
+## Commit 02 implementation evidence
+
+Status remains **Proposed**. Explicit `--runtime-root` (conflicting with `--repo`)
+now accepts the strict prepared-runtime schema described in
+[distribution-runtime.md](../distribution-runtime.md). Source discovery/installation
+keeps its existing behavior. Packaged install only validates/registers prepared
+Python/backend/Node/frontend resources and applies existing backed-up migrations.
+No `stop` alias, downloader, provisioning, new supervisor or version coupling was
+introduced. The installed backend remains non-editable; FastAPI and standalone
+Next run as separate children of the existing Rust lifecycle.
+
+The backend wheel includes actual migration resources. A single resource resolver
+serves revision readiness and CLI migrations, replacing Commit 01's venv-parent
+workaround. The explicit resource setting wins; wheel resources and a verified
+source tree are fallback modes. State uses `packaged-v1`, independent of application
+root; source state is neither moved nor merged. Root relocation requires explicit
+registration, retaining external workspace/database and a Python env at its fixed
+location. First transition from remembered source requires explicit home selection.
+Missing previously registered databases fail instead of creating empty replacements.
+
+Local Windows x64 evidence: real standalone JS/CSS/Monaco assets, production Rust
+start/status/logs/doctor/abort, synthetic CSV/Project/training Run, MLflow sync,
+frozen-source model loading/fresh inference, restart persistence, foreground console
+signal shutdown and asset-root relocation with unchanged venv. Tests use disposable
+state/data outside the checkout; the Commit 01 compatibility migration tree was
+removed before execution. Source smoke runs separately in an isolated checkout copy.
+
+This closes the local prepared-root feasibility gate, not distribution acceptance.
+The manifest SHA detects declaration changes only; payload authentication, complete
+locks/wheelhouses, managed CPython, Node delivery, native ABI/minimum OS validation,
+license inventory, clean-user npm tests and macOS/Linux runtime acceptance remain
+open. API URL is a declared compile-time build contract, not runtime retargeting.

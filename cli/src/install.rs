@@ -157,6 +157,9 @@ fn step(command: &mut Command, name: &str) -> Result<()> {
 }
 
 pub fn run(context: &Context) -> Result<()> {
+    if context.packaged_mode {
+        return crate::packaged_install::register(context);
+    }
     context.prepare_state()?;
     let _lease = config::lock(&context.state.join("operation.lock"))?;
     runtime::refuse_live_session(context)?;
@@ -276,6 +279,7 @@ pub fn run(context: &Context) -> Result<()> {
         frontend_hash: input_hash(&context.repo, "frontend")?,
         settings,
         installed_at: config::now(),
+        packaged_manifest: None,
     };
     ensure!(
         context.repo.join("frontend/.next/BUILD_ID").is_file(),
@@ -289,6 +293,9 @@ pub fn run(context: &Context) -> Result<()> {
 }
 
 pub fn verify(context: &Context) -> Result<Installation> {
+    if context.packaged_mode {
+        return crate::packaged_install::verify(context);
+    }
     let installed = context.installed()?;
     ensure!(
         build_matches(&context.repo, &installed.build_id),
@@ -328,6 +335,9 @@ pub fn verify(context: &Context) -> Result<Installation> {
 }
 
 pub fn doctor(context: &Context) -> Result<()> {
+    if context.packaged_mode {
+        return crate::packaged_install::doctor(context);
+    }
     println!(
         "ML Studio Doctor (read-only)\nPlatform: {} {}\nCheckout: {}\nCLI state: {}",
         std::env::consts::OS,

@@ -1,6 +1,8 @@
 mod config;
 mod install;
 mod logs;
+mod packaged;
+mod packaged_install;
 mod process;
 mod runtime;
 
@@ -16,6 +18,9 @@ struct Cli {
     /// Checkout path (otherwise search ancestors or use the last installed checkout).
     #[arg(long, global = true)]
     repo: Option<PathBuf>,
+    /// Explicit prepared packaged runtime (never interpreted as a source checkout).
+    #[arg(long, global = true, conflicts_with = "repo")]
+    runtime_root: Option<PathBuf>,
     /// Explicit workspace override. Existing backend environment/.env otherwise wins.
     #[arg(long, global = true)]
     home: Option<PathBuf>,

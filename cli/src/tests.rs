@@ -8,6 +8,7 @@ fn command_surface_and_flags() {
     assert!(Cli::try_parse_from(["mls", "logs", "--follow", "--component", "backend"]).is_ok());
     assert!(Cli::try_parse_from(["mls", "logs", "--component", "shell"]).is_err());
     assert!(Cli::try_parse_from(["mls", "terminal"]).is_err());
+    assert!(Cli::try_parse_from(["mls", "--repo", ".", "--runtime-root", ".", "start"]).is_err());
 }
 
 #[test]

@@ -6,7 +6,9 @@ and remote/platform limits are in [v0.5.0 readiness](development/v0.5.0-release-
 `mls` installs this checkout and supervises **two independent real servers**:
 Python FastAPI and production Node.js Next.js. Rust does not serve the application,
 replace APIs, run ML workloads, or store arbitrary Python in the visual Pipeline.
-Keep the checkout: editable Python installation and Alembic need its files.
+Keep the checkout for this source workflow. Maintainers can also explicitly select
+an already prepared source-free application using `--runtime-root`; see the
+[packaged runtime contract](distribution-runtime.md). This is not npm provisioning.
 
 ## Prerequisites and bootstrap
 

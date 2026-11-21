@@ -22,6 +22,8 @@ pub struct Context {
     pub state: PathBuf,
     pub base: PathBuf,
     pub config: Config,
+    pub packaged: Option<crate::packaged::Package>,
+    pub packaged_mode: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -44,6 +46,8 @@ pub struct Installation {
     pub build_id: String,
     pub settings: Settings,
     pub installed_at: u64,
+    #[serde(default)]
+    pub packaged_manifest: Option<String>,
 }
 
 impl Context {
@@ -55,7 +59,36 @@ impl Context {
                 .context("No user-local data directory")?
                 .join("ML Studio CLI"),
         };
-        let repo = if let Some(repo) = &args.repo {
+        Self::discover_at(args, base)
+    }
+
+    pub(crate) fn discover_at(args: &Cli, base: PathBuf) -> Result<Self> {
+        let packaged_mode = args.runtime_root.is_some();
+        let controls_only = matches!(
+            args.command,
+            crate::Action::Abort | crate::Action::Status | crate::Action::Logs { .. }
+        );
+        let packaged = if let Some(root) = &args.runtime_root {
+            match crate::packaged::load(root) {
+                Ok(package) => Some(package),
+                Err(error) if controls_only => {
+                    eprintln!(
+                        "Packaged resources unavailable: {error:#}. Only existing state controls are available."
+                    );
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let repo = if let Some(root) = &args.runtime_root {
+            if let Some(package) = &packaged {
+                package.root.clone()
+            } else {
+                absolute(root)?
+            }
+        } else if let Some(repo) = &args.repo {
             repo.canonicalize().context("Cannot resolve --repo")?
         } else {
             let cwd = std::env::current_dir()?;
@@ -64,9 +97,15 @@ impl Context {
                 .context("Run inside the ML Studio checkout, or pass --repo <path>; bootstrap does not download the application")?
                 .canonicalize()?
         };
-        validate_repo(&repo)?;
+        if !packaged_mode {
+            validate_repo(&repo)?;
+        }
         let key = format!("{:x}", Sha256::digest(repo.to_string_lossy().as_bytes()));
-        let state = base.join(&key[..20]);
+        let state = if packaged_mode {
+            base.join("packaged-v1")
+        } else {
+            base.join(&key[..20])
+        };
         let mut config: Config = if state.join("config.json").exists() {
             read_json(&state.join("config.json"))?
         } else {
@@ -81,16 +120,66 @@ impl Context {
         if let Some(node) = &args.node {
             config.node = Some(runtime_path(node)?);
         }
+        if packaged_mode {
+            ensure!(
+                !resolved_location(&state)?.starts_with(&repo),
+                "CLI state must be outside the packaged runtime"
+            );
+            if !controls_only
+                && config.home.is_none()
+                && std::env::var_os("MLSTUDIO_HOME").is_none()
+                && base.join("checkout.json").exists()
+            {
+                bail!(
+                    "A source installation is remembered. Select the existing workspace explicitly with --home; packaged mode never merges source configuration."
+                );
+            }
+        }
         Ok(Self {
             repo,
             state,
             base,
             config,
+            packaged,
+            packaged_mode,
         })
     }
 
     pub fn python(&self) -> PathBuf {
+        if let Some(package) = &self.packaged {
+            return self
+                .config
+                .python
+                .clone()
+                .unwrap_or_else(|| package.python.clone());
+        }
         venv_python(&self.state.join("venv"))
+    }
+
+    pub fn backend_root(&self) -> PathBuf {
+        self.packaged
+            .as_ref()
+            .map_or_else(|| self.repo.join("backend"), |p| p.backend_root.clone())
+    }
+
+    pub fn frontend_root(&self) -> PathBuf {
+        self.packaged
+            .as_ref()
+            .map_or_else(|| self.repo.join("frontend"), |p| p.frontend_root.clone())
+    }
+
+    pub fn backend_cwd(&self) -> PathBuf {
+        if self.packaged_mode {
+            self.state.clone()
+        } else {
+            self.backend_root()
+        }
+    }
+
+    pub fn ports(&self) -> (u16, u16) {
+        self.packaged.as_ref().map_or((8000, 3000), |p| {
+            (p.manifest.backend.port, p.manifest.frontend.port)
+        })
     }
 
     pub fn prepare_state(&self) -> Result<()> {
@@ -105,10 +194,17 @@ impl Context {
 
     pub fn bridge(&self, action: &str) -> Command {
         let mut command = Command::new(self.python());
+        if self.packaged_mode {
+            command.arg("-I");
+        }
         command
-            .current_dir(self.repo.join("backend"))
+            .current_dir(self.backend_cwd())
             .args(["-B", "-X", "utf8"])
-            .arg(self.repo.join("cli/bridge.py"))
+            .arg(
+                self.packaged
+                    .as_ref()
+                    .map_or_else(|| self.repo.join("cli/bridge.py"), |p| p.bridge.clone()),
+            )
             .arg(action);
         self.environment(&mut command);
         command
@@ -121,6 +217,18 @@ impl Context {
             .env("PYTHONUTF8", "1");
         if let Some(home) = &self.config.home {
             command.env("MLSTUDIO_HOME", home);
+        }
+        if let Some(package) = &self.packaged {
+            let origin = format!("http://127.0.0.1:{}", package.manifest.frontend.port);
+            command
+                .env("MLSTUDIO_RESOURCE_ROOT", &package.backend_root)
+                .env("MLSTUDIO_CLI_FRONTEND_ORIGIN", &origin);
+            if std::env::var_os("MLSTUDIO_CORS_ORIGINS").is_none() {
+                command.env(
+                    "MLSTUDIO_CORS_ORIGINS",
+                    serde_json::to_string(&vec![origin]).unwrap(),
+                );
+            }
         }
     }
 
@@ -147,11 +255,29 @@ impl Context {
         let installation: Installation = read_json(&self.state.join("installation.json"))
             .context("Installation incomplete or absent. Run mls install")?;
         ensure!(
-            installation.repo == self.repo,
+            if self.packaged_mode {
+                installation.packaged_manifest.is_some()
+            } else {
+                installation.repo == self.repo && installation.packaged_manifest.is_none()
+            },
             "Installation checkout mismatch; run mls install"
         );
         Ok(installation)
     }
+}
+
+/// Canonicalize existing ancestors without creating a new workspace during validation.
+pub fn resolved_location(path: &Path) -> Result<PathBuf> {
+    if path.exists() {
+        return path
+            .canonicalize()
+            .context("Cannot resolve configured location");
+    }
+    let parent = path.parent().context("Configured location has no parent")?;
+    let name = path
+        .file_name()
+        .context("Configured location must have a normal final component")?;
+    Ok(resolved_location(parent)?.join(name))
 }
 
 pub fn platform() -> Result<()> {
