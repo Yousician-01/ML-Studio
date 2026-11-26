@@ -48,17 +48,32 @@ pub struct Installation {
     pub installed_at: u64,
     #[serde(default)]
     pub packaged_manifest: Option<String>,
+    #[serde(default)]
+    pub managed_release: Option<ManagedBinding>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedBinding {
+    pub application_version: String,
+    pub target: String,
+    pub manifest_sha256: String,
+    pub development: bool,
+}
+
+pub fn state_base() -> Result<PathBuf> {
+    match std::env::var_os("MLS_STATE_HOME") {
+        Some(path) => absolute(Path::new(&path)),
+        None => Ok(dirs::data_local_dir()
+            .context("No user-local data directory")?
+            .join("ML Studio CLI")),
+    }
 }
 
 impl Context {
     pub fn discover(args: &Cli) -> Result<Self> {
         platform()?;
-        let base = match std::env::var_os("MLS_STATE_HOME") {
-            Some(path) => absolute(Path::new(&path))?,
-            None => dirs::data_local_dir()
-                .context("No user-local data directory")?
-                .join("ML Studio CLI"),
-        };
+        let base = state_base()?;
         Self::discover_at(args, base)
     }
 

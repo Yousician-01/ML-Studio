@@ -241,3 +241,12 @@ IR, generator, parser and result versions are separate compatibility identifiers
 No application-server replacement accompanies this identity change. The release
 also patches Next.js and its ESLint configuration to 16.4.6; backend dependency pins
 are unchanged. This candidate has not been tagged, published or distributed automatically.
+
+## Managed distribution mode (v0.6 Commit04)
+
+`--managed <exact-release> --trust-file <independently-trusted-descriptor>` adds
+verified provisioning without a checkout or system Python. Node remains external.
+Source and explicit `--runtime-root` modes remain separate. See
+[provisioning/trust/recovery commands](runtime-provisioning.md); dirty development
+candidates require explicit isolated development mode. No public npm installer is
+published by this milestone.

@@ -1,9 +1,13 @@
+mod acquire;
 mod config;
+mod extract;
 mod install;
 mod logs;
+mod managed;
 mod packaged;
 mod packaged_install;
 mod process;
+mod release;
 mod runtime;
 
 use anyhow::Result;
@@ -12,7 +16,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(version, about = "Install and manage the real local ML Studio servers")]
 struct Cli {
     /// Checkout path (otherwise search ancestors or use the last installed checkout).
@@ -21,6 +25,21 @@ struct Cli {
     /// Explicit prepared packaged runtime (never interpreted as a source checkout).
     #[arg(long, global = true, conflicts_with = "repo")]
     runtime_root: Option<PathBuf>,
+    /// Explicit immutable application release, provisioned from a trusted descriptor.
+    #[arg(long, global = true, conflicts_with_all = ["repo", "runtime_root", "python"])]
+    managed: Option<String>,
+    /// Independently trusted descriptor binding release manifest hash, size and source.
+    #[arg(long, global = true, requires = "managed")]
+    trust_file: Option<PathBuf>,
+    /// Never access the network (local artifacts and verified caches remain usable).
+    #[arg(long, global = true, requires = "managed")]
+    offline: bool,
+    /// Explicit isolated development-candidate provisioning; never a production default.
+    #[arg(long, global = true, requires = "managed")]
+    development: bool,
+    /// Additional trusted PEM certificate authorities for HTTPS provisioning.
+    #[arg(long, global = true, requires = "managed")]
+    ca_cert: Option<PathBuf>,
     /// Explicit workspace override. Existing backend environment/.env otherwise wins.
     #[arg(long, global = true)]
     home: Option<PathBuf>,
@@ -34,7 +53,7 @@ struct Cli {
     command: Action,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, Clone)]
 enum Action {
     /// Prepare dependencies, production frontend, and backed-up database migrations.
     Install,
@@ -65,6 +84,9 @@ fn main() {
 fn run() -> Result<()> {
     let args = Cli::parse();
     ctrlc::set_handler(|| STOP.store(true, std::sync::atomic::Ordering::SeqCst))?;
+    if args.managed.is_some() {
+        return managed::run(&args);
+    }
     let context = config::Context::discover(&args)?;
     match args.command {
         Action::Install => install::run(&context),

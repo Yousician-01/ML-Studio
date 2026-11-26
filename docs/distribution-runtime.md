@@ -162,3 +162,9 @@ standalone assets. See [artifact schema/build guide](runtime-artifacts.md) and
 [security/licensing review](development/v0.6-artifact-security.md). The old marked
 Commit01 fixture remains a historical smoke input; new artifact smoke uses a fresh
 hash-pinned managed interpreter and offline wheelhouse instead.
+
+## Managed preparation
+
+Commit04 [managed provisioning](runtime-provisioning.md) consumes trusted release
+artifacts and then reuses this prepared-runtime contract. Explicit --runtime-root
+continues to validate/register prepared resources without provisioning.

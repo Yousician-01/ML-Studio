@@ -103,6 +103,11 @@ jobs:
       - name: Native source-free managed-runtime acceptance
         working-directory: .
         run: python scripts/distribution/smoke.py run cli/target/distribution/candidate/release.json
+      - name: Rust managed provisioning, offline restart and recovery acceptance
+        working-directory: .
+        env:
+          EXECUTABLE: ${{ matrix.executable }}
+        run: python cli/managed_smoke.py --binary "cli/target/release/$EXECUTABLE" --artifacts cli/target/distribution/candidate --report cli/target/distribution/managed-acceptance.json
       - name: Prepare binary and checksum (no publication)
         env:
           EXECUTABLE: ${{ matrix.executable }}
@@ -134,6 +139,7 @@ jobs:
             cli/target/distribution/candidate/*.whl
             cli/target/distribution/candidate/*.tar.gz
             cli/target/distribution/candidate/*.json
+            cli/target/distribution/managed-acceptance.json
           if-no-files-found: error
           retention-days: 7
       # No release creation, tags, write token, or release-asset publication.

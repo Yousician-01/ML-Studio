@@ -280,6 +280,7 @@ pub fn run(context: &Context) -> Result<()> {
         settings,
         installed_at: config::now(),
         packaged_manifest: None,
+        managed_release: None,
     };
     ensure!(
         context.repo.join("frontend/.next/BUILD_ID").is_file(),

@@ -63,6 +63,14 @@ fn prepared(context: &Context) -> Result<(PathBuf, PathBuf, Settings)> {
 }
 
 pub fn register(context: &Context) -> Result<()> {
+    register_with(context, None, || Ok(()))
+}
+
+pub fn register_with(
+    context: &Context,
+    binding: Option<config::ManagedBinding>,
+    before_promote: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     context.prepare_state()?;
     let _operation = config::lock(&context.state.join("operation.lock"))?;
     runtime::refuse_live_session(context)?;
@@ -102,6 +110,7 @@ pub fn register(context: &Context) -> Result<()> {
         settings: settings.clone(),
         installed_at: config::now(),
         packaged_manifest: Some(package.manifest_sha256.clone()),
+        managed_release: binding,
     };
     let mut saved = config::Config {
         home: Some(settings.home),
@@ -121,12 +130,32 @@ pub fn register(context: &Context) -> Result<()> {
                 serde_json::to_value(value).ok() == serde_json::to_value(&saved).ok()
             })
         {
+            before_promote()?;
             println!("Prepared packaged runtime is already registered; state records unchanged.");
             return Ok(());
         }
     }
-    config::write_json(&context.state.join("config.json"), &saved)?;
-    config::write_json(&context.state.join("installation.json"), &installation)?;
+    // Resource readiness must succeed before changing either registration record.
+    before_promote()?;
+    let config_path = context.state.join("config.json");
+    let previous_config = if config_path.exists() {
+        Some(config::read_json::<config::Config>(&config_path)?)
+    } else {
+        None
+    };
+    config::write_json(&config_path, &saved)?;
+    if let Err(error) = crate::managed::commit_selection(
+        &context.state.join("installation.json"),
+        &installation,
+        || Ok(()),
+    ) {
+        // Compensate CLI metadata only. Database migrations are never downgraded.
+        match previous_config {
+            Some(previous) => config::write_json(&config_path, &previous)?,
+            None => std::fs::remove_file(&config_path)?,
+        }
+        return Err(error);
+    }
     println!(
         "Prepared packaged runtime registered. No pip/npm/build was invoked.\nNext: mls --runtime-root {} start",
         package.root.display()

@@ -350,3 +350,10 @@ manifest. A native acceptance runner unpacks a pinned managed CPython archive an
 creates a final-path environment outside the checkout, installs offline, and reuses
 the real CLI packaged smoke. No application server or execution protocol changes.
 See [artifact architecture and reproduction](runtime-artifacts.md).
+
+## Verified managed provisioning (v0.6 Commit04)
+
+Rust acquisition/trust/archive modules prepare final-path Python environments and
+reuse the existing packaged registration/supervisor. The optional managed binding
+in packaged-v1 installation.json is the active selection; no competing installer
+identity or application server is introduced. See [trust/cache/recovery architecture](runtime-provisioning.md).

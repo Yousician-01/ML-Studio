@@ -263,7 +263,7 @@ class Harness:
             except psutil.NoSuchProcess:
                 pass
 
-    def start(self, label):
+    def start(self, label, timeout=120):
         ports_closed()
         self.log = (self.directory / f"supervisor-{label}.log").open("wb")
         self.process = subprocess.Popen(
@@ -276,7 +276,7 @@ class Harness:
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         self.remember(psutil.Process(self.process.pid))
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + timeout
         while True:
             self.capture_session()
             require(
@@ -291,7 +291,7 @@ class Harness:
                         "Status did not verify both owned servers",
                     )
                     break
-            require(time.monotonic() < deadline, "Two-server readiness exceeded 120 seconds")
+            require(time.monotonic() < deadline, f"Two-server readiness exceeded {timeout} seconds")
             time.sleep(0.25)
         self.capture_session()
 
@@ -468,6 +468,7 @@ def training(harness):
             [
                 str(harness.python),
                 "-I",
+                "-B",
                 str(loader),
                 str(directory / "generated_run.py"),
                 str(directory / "model.joblib"),

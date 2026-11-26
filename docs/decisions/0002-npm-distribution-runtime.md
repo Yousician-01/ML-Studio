@@ -351,3 +351,20 @@ build byte-reproducibility, provenance authentication or public release is claim
 Managed interpreter component licensing and native/copyleft source obligations need
 manual review. Verified provisioning, trusted manifest delivery, extraction/cache
 promotion, clean-user npm and broader platform acceptance remain open.
+
+## Commit04 managed provisioning
+
+Status remains Proposed. An independently supplied local trust descriptor pins exact
+release manifest bytes/version/target; the future versioned npm package can deliver
+that anchor. No signature service or public catalog is claimed. Production rejects
+dirty candidates; explicit development mode requires isolated state.
+
+Rust-only local/HTTPS acquisition, content cache, bounded native extraction and
+final-path Python preparation reuse existing packaged registration, migration backups
+and process supervision. packaged-v1 installation.json remains selection authority,
+with optional managed release binding. Readiness checks full immutable file/link
+inventory; retries retain failed/historical attempts and never delete workspaces.
+
+See [provisioning architecture and limitations](../runtime-provisioning.md). Native
+CI and public trust delivery, interpreter/security/licensing and OS/ABI acceptance
+gates remain explicit. No npm publication, auto-update or database downgrade is added.

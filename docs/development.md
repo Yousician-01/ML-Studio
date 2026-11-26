@@ -1412,3 +1412,11 @@ platform locks, build/verify/native-smoke commands and ignored output layout. So
 workflows are unchanged; standalone is opt-in at build time. Read the
 [security/licensing review](development/v0.6-artifact-security.md) before distributing
 candidates. No npm publication, production downloader or release creation is added.
+
+## Managed provisioner development
+
+[Provisioning guide](runtime-provisioning.md) documents independent digest anchors,
+local/offline modes, final-path environments, OS locks, recovery and migration
+boundaries. Run Cargo fmt/test/Clippy and cli/managed_smoke.py against real artifact
+candidates. The harness uses disposable workspaces/state and removes developer tools
+from the production process PATH. Test-only faults are development-mode gated.

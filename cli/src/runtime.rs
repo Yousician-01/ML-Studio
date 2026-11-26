@@ -213,6 +213,12 @@ pub fn start(context: &Context) -> Result<()> {
                     command
                 }
             };
+            if installed.managed_release.is_some() {
+                command
+                    .env_remove("NODE_OPTIONS")
+                    .env_remove("NODE_PATH")
+                    .env("GIT_PYTHON_REFRESH", "quiet");
+            }
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = Managed::spawn(&mut command)
                 .with_context(|| format!("Cannot start {name}; use mls logs --component {name}"))?;
