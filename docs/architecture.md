@@ -340,3 +340,13 @@ verified development checkout. Wheels contain the real migration assets. See the
 Proposed pending reproducible artifacts, authenticated provisioning and native
 platform acceptance. No application APIs, ML execution semantics or data schema
 are changed by this runtime boundary.
+
+## Reproducible application artifacts (v0.6 Commit03)
+
+Build-only Python tools assemble native CLI/application/wheelhouse archives from
+approved target locks and prebuilt sources. A release manifest binds hashes, sizes,
+source identity, independent component versions and a copy of the existing runtime
+manifest. A native acceptance runner unpacks a pinned managed CPython archive and
+creates a final-path environment outside the checkout, installs offline, and reuses
+the real CLI packaged smoke. No application server or execution protocol changes.
+See [artifact architecture and reproduction](runtime-artifacts.md).

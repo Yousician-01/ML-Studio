@@ -7,8 +7,13 @@ on:
     paths:
       - 'cli/**'
       - 'scripts/bootstrap-cli.*'
-      - 'frontend/package.json'
-      - 'frontend/package-lock.json'
+      - 'frontend/**'
+      - 'LICENSE'
+      - 'backend/pyproject.toml'
+      - 'backend/alembic/**'
+      - 'backend/src/**'
+      - 'scripts/distribution/**'
+      - 'distribution/**'
       - '.github/workflows/cli.yml'
 
 permissions:
@@ -38,7 +43,7 @@ jobs:
             executable: mls
             suffix: ''
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -68,6 +73,36 @@ jobs:
       - name: Audit installed production frontend dependencies
         working-directory: frontend
         run: npm audit --omit=dev
+      - name: Artifact contract and archive safety tests
+        working-directory: .
+        run: python -m unittest discover -s scripts/distribution/tests -p 'test_*.py'
+      - name: Verify approved native locks
+        working-directory: .
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python scripts/distribution/locking.py download --target "$PLATFORM"
+          python scripts/distribution/locking.py verify --target "$PLATFORM"
+          python scripts/distribution/locking.py download --target "$PLATFORM" --build-tools
+          python scripts/distribution/locking.py verify --target "$PLATFORM" --build-tools
+      - name: Fetch exact managed Python for build-time acceptance
+        working-directory: .
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python scripts/distribution/smoke.py fetch-python --target "$PLATFORM" --output cli/target/distribution/python.tar.gz
+      - name: Build and verify native runtime artifacts
+        working-directory: .
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python scripts/distribution/build.py build --target "$PLATFORM" --output cli/target/distribution/candidate --python-archive cli/target/distribution/python.tar.gz
+          python scripts/distribution/build.py verify cli/target/distribution/candidate/release.json
+      - name: Install process-inspection test prerequisite from approved wheelhouse
+        working-directory: .
+        run: python -m pip install --no-index --no-deps --find-links cli/target/distribution/candidate/work/wheelhouse/wheels psutil
+      - name: Native source-free managed-runtime acceptance
+        working-directory: .
+        run: python scripts/distribution/smoke.py run cli/target/distribution/candidate/release.json
       - name: Prepare binary and checksum (no publication)
         env:
           EXECUTABLE: ${{ matrix.executable }}
@@ -87,6 +122,18 @@ jobs:
         with:
           name: mls-beta-candidate-${{ matrix.platform }}
           path: cli/dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain manually requested runtime candidates
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mlstudio-runtime-${{ matrix.platform }}
+          path: |
+            cli/target/distribution/candidate/*.zip
+            cli/target/distribution/candidate/*.whl
+            cli/target/distribution/candidate/*.tar.gz
+            cli/target/distribution/candidate/*.json
           if-no-files-found: error
           retention-days: 7
       # No release creation, tags, write token, or release-asset publication.

@@ -154,3 +154,11 @@ unverified. Managed Python, locks/wheelhouses, native ABI floors, authenticated
 downloads/extraction, Node delivery policy and clean-user npm onboarding are later
 milestones. No downloader, published npm package, auto-update, rollback or new
 application behavior is included here. ADR 0002 remains Proposed.
+
+## Reproducible artifact builds
+
+Commit03 tooling assembles this unchanged runtime contract from locked wheels and
+standalone assets. See [artifact schema/build guide](runtime-artifacts.md) and
+[security/licensing review](development/v0.6-artifact-security.md). The old marked
+Commit01 fixture remains a historical smoke input; new artifact smoke uses a fresh
+hash-pinned managed interpreter and offline wheelhouse instead.

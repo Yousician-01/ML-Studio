@@ -335,3 +335,19 @@ The manifest SHA detects declaration changes only; payload authentication, compl
 locks/wheelhouses, managed CPython, Node delivery, native ABI/minimum OS validation,
 license inventory, clean-user npm tests and macOS/Linux runtime acceptance remain
 open. API URL is a declared compile-time build contract, not runtime retargeting.
+
+## Commit03 artifact implementation
+
+Status remains Proposed. Build-only tooling now defines strict release-artifact
+schema1 separately from packaged-root schema1. Native CLI/application/wheelhouse
+ZIPs bind approved marker-correct Python wheel locks, independent component versions,
+pinned CPython archive metadata, byte lengths and SHA256s. Frontend standalone is
+an opt-in build for the declared fixed API endpoint; the source workflow is retained.
+
+The native matrix is extended for build/verify/offline managed-env acceptance, with
+manual-only artifact retention. Local evidence and remaining native-platform gates
+are documented in [the build guide](../runtime-artifacts.md). No independent full
+build byte-reproducibility, provenance authentication or public release is claimed.
+Managed interpreter component licensing and native/copyleft source obligations need
+manual review. Verified provisioning, trusted manifest delivery, extraction/cache
+promotion, clean-user npm and broader platform acceptance remain open.

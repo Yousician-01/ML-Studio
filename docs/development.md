@@ -1404,3 +1404,11 @@ and inspect its `mlstudio/_resources/alembic.ini` and migration scripts before
 installing into a designated non-editable prepared environment. Do not repurpose
 the development venv or move an ordinary installed venv. No runtime downloader or
 public npm onboarding is implemented in this milestone.
+
+## Native artifact candidates (v0.6 Commit03)
+
+[Artifact build guide](runtime-artifacts.md) documents exact pinned tools, approved
+platform locks, build/verify/native-smoke commands and ignored output layout. Source
+workflows are unchanged; standalone is opt-in at build time. Read the
+[security/licensing review](development/v0.6-artifact-security.md) before distributing
+candidates. No npm publication, production downloader or release creation is added.
