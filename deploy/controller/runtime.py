@@ -107,31 +107,60 @@ class ComposeRuntime:
             timeout,
         )
 
+    def _check_public_host(self, row):
+        self.profile.preflight()
+        host = json.loads(self._run(["info", "--format", "{{json .}}"], row))
+        if (
+            host.get("OSType") != "linux"
+            or host.get("CgroupVersion") != "2"
+            or not all(
+                host.get(key) is True
+                for key in (
+                    "MemoryLimit",
+                    "SwapLimit",
+                    "PidsLimit",
+                    "CpuCfsQuota",
+                    "CpuCfsPeriod",
+                )
+            )
+        ):
+            raise RuntimeError("Public mode requires working cgroup v2 CPU/memory/swap/PID limits")
+        version = self._run(["compose", "version", "--short"], row)
+        match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
+        if not match or tuple(map(int, match.groups())) < (2, 24, 4):
+            raise RuntimeError("Public mode requires Docker Compose >=2.24.4")
+
+    def available(self):
+        """Infrastructure readiness: actual Docker/images/public policy, no stack creation."""
+        row = {
+            "id": "0" * 32,
+            "project": f"mlsrt-{self.owner}-" + "0" * 32,
+            "port": 1,
+            "public": int(self.profile.settings.public),
+            "slot": 0,
+        }
+        try:
+            if row["public"]:
+                self._check_public_host(row)
+            else:
+                self._run(["info", "--format", "{{json .}}"], row)
+            self._run(
+                [
+                    "image",
+                    "inspect",
+                    "mlstudio-container-backend:local",
+                    "mlstudio-container-frontend:local",
+                    "mlstudio-container-proxy:local",
+                ],
+                row,
+            )
+            return True
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+
     def start(self, row):
         if row.get("public"):
-            self.profile.preflight()
-            host = json.loads(self._run(["info", "--format", "{{json .}}"], row))
-            if (
-                host.get("OSType") != "linux"
-                or host.get("CgroupVersion") != "2"
-                or not all(
-                    host.get(key) is True
-                    for key in (
-                        "MemoryLimit",
-                        "SwapLimit",
-                        "PidsLimit",
-                        "CpuCfsQuota",
-                        "CpuCfsPeriod",
-                    )
-                )
-            ):
-                raise RuntimeError(
-                    "Public mode requires working cgroup v2 CPU/memory/swap/PID limits"
-                )
-            version = self._run(["compose", "version", "--short"], row)
-            match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
-            if not match or tuple(map(int, match.groups())) < (2, 24, 4):
-                raise RuntimeError("Public mode requires Docker Compose >=2.24.4")
+            self._check_public_host(row)
         self.compose(
             row,
             "up",

@@ -30,6 +30,16 @@ class Manager:
         self.pool = ThreadPoolExecutor(
             max_workers=settings.capacity + 1, thread_name_prefix="mls-runtime"
         )
+        self.infrastructure = None
+        if settings.infrastructure_token:
+            from deploy.controller.infrastructure import Infrastructure
+
+            try:
+                self.infrastructure = Infrastructure(self)
+            except BaseException:
+                self.pool.shutdown(wait=True)
+                self.store.close()
+                raise
         # A previous controller's in-flight start may have partially created a
         # stack. Never relaunch it or assume its data/resources were removed.
         for row in self.store.active():

@@ -1,0 +1,16 @@
+[Unit]
+Description=Install only the ML Studio owner-specific public firewall
+Requires=docker.service
+After=docker.service
+Before=mlstudio-controller.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/mlstudio
+ExecStart=/opt/mlstudio/deploy/aws/install-firewall.sh
+RemainAfterExit=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

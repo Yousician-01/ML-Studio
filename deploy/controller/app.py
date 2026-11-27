@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from deploy.controller.manager import Manager
-from deploy.controller.state import COOKIE, CapacityFull, RateLimited, Settings
+from deploy.controller.state import COOKIE, AdmissionClosed, CapacityFull, RateLimited, Settings
 
 LAUNCHER = """<!doctype html><html lang="en"><meta charset="utf-8">
 <title>ML Studio Runtime Controller</title><h1>Start a private ML Studio session</h1>
@@ -198,6 +198,41 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
     async def health():
         return {"status": "ok"}
 
+    def infrastructure(request):
+        gate = app.state.manager.infrastructure
+        if gate is None:
+            raise HTTPException(404, "Infrastructure integration is disabled.")
+        supplied = request.headers.get("authorization", "")
+        expected = "Bearer " + settings.infrastructure_token
+        if len(supplied) > 512 or not hmac.compare_digest(supplied.encode(), expected.encode()):
+            raise HTTPException(401, "Infrastructure authorization required.")
+        return gate
+
+    async def infrastructure_health(gate):
+        ready = False
+        if not gate.draining():
+            ready = await asyncio.to_thread(app.state.manager.runtime.available)
+        return {
+            "ready": bool(ready) and not gate.draining(),
+            "accepting": not gate.draining(),
+            "public": settings.public,
+        }
+
+    @app.get("/__controller/infrastructure/health")
+    async def host_health(request: Request):
+        return await infrastructure_health(infrastructure(request))
+
+    @app.post("/__controller/infrastructure/reserve")
+    async def reserve_launch(request: Request):
+        gate = infrastructure(request)
+        gate.reserve()
+        return await infrastructure_health(gate)
+
+    @app.post("/__controller/infrastructure/idle")
+    async def host_idle(request: Request):
+        # The HTTPS edge also blocks this route; host monitor uses loopback.
+        return {"stop": infrastructure(request).claim_idle()}
+
     @app.post("/__controller/sessions", status_code=202)
     async def create(request: Request):
         manager = app.state.manager
@@ -228,6 +263,12 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
             row, token = manager.create(getattr(request.state, "client_key", None))
         except RateLimited:
             raise rate_error() from None
+        except AdmissionClosed:
+            raise HTTPException(
+                503,
+                "Host is stopping. Return to the website to start it again.",
+                headers={"Retry-After": "30"},
+            ) from None
         except CapacityFull:
             raise HTTPException(
                 429, "Runtime capacity is occupied; try later.", headers={"Retry-After": "10"}

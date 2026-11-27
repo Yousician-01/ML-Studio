@@ -4,3 +4,6 @@ scripts/bootstrap-cli.sh text eol=lf
 # Linux container deployment files must survive Windows checkouts unchanged.
 deploy/container/** text eol=lf
 .dockerignore text eol=lf
+
+# AWS host scripts and service files must use Linux line endings.
+deploy/aws/** text eol=lf

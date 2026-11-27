@@ -1,0 +1,27 @@
+[Unit]
+Description=ML Studio private/public runtime controller
+Requires=docker.service mlstudio-firewall.service
+After=network-online.target docker.service mlstudio-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mlstudio
+Group=mlstudio
+SupplementaryGroups=docker
+WorkingDirectory=/opt/mlstudio
+EnvironmentFile=/etc/mlstudio/controller.env
+Environment=HOME=/var/lib/mlstudio
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/mlstudio-venv/bin/python -m deploy.controller --port 8090
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=420
+KillSignal=SIGTERM
+UMask=0077
+# Docker group membership grants host-level control; this is a trusted service.
+# NoNewPrivileges cannot be set: public preflight uses a scoped read-only sudo.
+
+[Install]
+WantedBy=multi-user.target

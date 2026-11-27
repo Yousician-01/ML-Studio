@@ -1,0 +1,33 @@
+{
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 120s
+            idle 60s
+        }
+    }
+}
+
+# setup-host.sh substitutes a validated DNS hostname for this placeholder.
+https://__PLAYGROUND_DOMAIN__ {
+    # Private acceptance includes dataset uploads. For public-only operation,
+    # change to 64KiB together with MLS_CONTROLLER_PUBLIC=1 and reload Caddy.
+    request_body {
+        max_size 51MiB
+    }
+    @host_idle path /__controller/infrastructure/idle /__controller/infrastructure/idle/*
+    handle @host_idle {
+        respond 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8090 {
+            # Pass the original Host and Origin unchanged. Never grant forwarded
+            # client headers authority; controller starts with proxy_headers=False.
+            header_up Host {http.request.host}
+            header_up -X-Forwarded-For
+            header_up -X-Forwarded-Host
+            header_up -X-Forwarded-Proto
+            header_up -Forwarded
+        }
+    }
+}

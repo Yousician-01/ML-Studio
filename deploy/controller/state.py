@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import math
 import os
 import secrets
@@ -26,6 +27,12 @@ class Settings:
     reap_interval: float = 5
     access_token: str | None = None
     max_body_bytes: int = 51 * 1024 * 1024
+
+    infrastructure_token: str | None = None
+    idle_grace_seconds: int = 300
+    boot_grace_seconds: int = 600
+    launch_hold_seconds: int = 120
+    reservation_cooldown_seconds: int = 900
 
     public: bool = False
     creation_limit: int = 2
@@ -93,6 +100,16 @@ class Settings:
             )
         ):
             raise ValueError("Invalid public playground limits")
+        if self.infrastructure_token is not None and len(self.infrastructure_token) < 32:
+            raise ValueError("Infrastructure token must have at least 32 characters")
+        if (
+            not 1 <= self.idle_grace_seconds <= 3600
+            or not 1 <= self.boot_grace_seconds <= 3600
+            or not 1 <= self.launch_hold_seconds <= 300
+            or self.reservation_cooldown_seconds
+            <= self.launch_hold_seconds + self.idle_grace_seconds
+        ):
+            raise ValueError("Invalid infrastructure grace periods or reservation cooldown")
         if self.access_token is not None and len(self.access_token) < 32:
             raise ValueError("Controller access token must have at least 32 characters")
         state = self.state_dir.expanduser().resolve()
@@ -108,6 +125,13 @@ class Settings:
             ttl_seconds=float(os.environ.get("MLS_CONTROLLER_TTL_SECONDS", "1800")),
             reap_interval=float(os.environ.get("MLS_CONTROLLER_REAP_SECONDS", "5")),
             access_token=os.environ.get("MLS_CONTROLLER_ACCESS_TOKEN"),
+            infrastructure_token=os.environ.get("MLS_CONTROLLER_INFRA_TOKEN"),
+            idle_grace_seconds=int(os.environ.get("MLS_HOST_IDLE_SECONDS", "300")),
+            boot_grace_seconds=int(os.environ.get("MLS_HOST_BOOT_GRACE_SECONDS", "600")),
+            launch_hold_seconds=int(os.environ.get("MLS_HOST_LAUNCH_HOLD_SECONDS", "120")),
+            reservation_cooldown_seconds=int(
+                os.environ.get("MLS_HOST_RESERVATION_COOLDOWN_SECONDS", "900")
+            ),
             public=os.environ.get("MLS_CONTROLLER_PUBLIC", "0") == "1",
             **{
                 name: conversion(os.environ["MLS_PUBLIC_" + name.removeprefix("public_").upper()])
@@ -131,6 +155,10 @@ class Settings:
                 if "MLS_PUBLIC_" + name.removeprefix("public_").upper() in os.environ
             },
         )
+
+
+class AdmissionClosed(Exception):
+    pass
 
 
 class RateLimited(Exception):
@@ -271,6 +299,11 @@ class Store:
         with self.guard:
             self.connection.execute("BEGIN IMMEDIATE")
             try:
+                gate = self.connection.execute(
+                    "SELECT value FROM metadata WHERE key='infrastructure'"
+                ).fetchone()
+                if gate and json.loads(gate[0]).get("draining"):
+                    raise AdmissionClosed()
                 if self.settings.public:
                     if client_key is None:
                         raise ValueError("Public admission requires a client key")
