@@ -12,7 +12,7 @@ COMPOSE = Path(__file__).resolve().parents[1] / "container/compose.yaml"
 
 
 class ComposeRuntime:
-    def __init__(self, owner):
+    def __init__(self, owner, settings=None):
         self.owner = owner
         self.docker = shutil.which("docker")
         if not self.docker:
@@ -23,6 +23,10 @@ class ComposeRuntime:
                 "Controller requires a local Linux Docker socket; remote contexts are unsupported"
             )
         self.endpoint = "unix://" + str(endpoint)
+        from deploy.controller.public_runtime import PublicProfile
+        from deploy.controller.state import Settings
+
+        self.profile = PublicProfile(settings or Settings(), owner)
 
     def _project(self, row):
         expected = f"mlsrt-{self.owner}-{row['id']}"
@@ -51,6 +55,8 @@ class ComposeRuntime:
             MLSTUDIO_HTTP_PORT=str(row["port"]),
             MLSTUDIO_RUN_TIMEOUT_SECONDS="120",
         )
+        if row.get("public"):
+            env.update(self.profile.env(row))
         return env
 
     def _run(self, arguments, row, timeout=15):
@@ -80,7 +86,11 @@ class ComposeRuntime:
             raise RuntimeError("Docker operation failed; inspect the Docker host")
         return out.decode("utf-8").strip()
 
-    def compose(self, row, *arguments, timeout=15):
+    def compose(self, row, *arguments, timeout=15, public_overlay=True):
+        overlays = []
+        if row.get("public") and public_overlay:
+            for path in self.profile.compose_files(row):
+                overlays.extend(["--file", path])
         return self._run(
             [
                 "compose",
@@ -88,6 +98,7 @@ class ComposeRuntime:
                 os.devnull,
                 "--file",
                 str(COMPOSE),
+                *overlays,
                 "--project-name",
                 self._project(row),
                 *arguments,
@@ -97,6 +108,30 @@ class ComposeRuntime:
         )
 
     def start(self, row):
+        if row.get("public"):
+            self.profile.preflight()
+            host = json.loads(self._run(["info", "--format", "{{json .}}"], row))
+            if (
+                host.get("OSType") != "linux"
+                or host.get("CgroupVersion") != "2"
+                or not all(
+                    host.get(key) is True
+                    for key in (
+                        "MemoryLimit",
+                        "SwapLimit",
+                        "PidsLimit",
+                        "CpuCfsQuota",
+                        "CpuCfsPeriod",
+                    )
+                )
+            ):
+                raise RuntimeError(
+                    "Public mode requires working cgroup v2 CPU/memory/swap/PID limits"
+                )
+            version = self._run(["compose", "version", "--short"], row)
+            match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
+            if not match or tuple(map(int, match.groups())) < (2, 24, 4):
+                raise RuntimeError("Public mode requires Docker Compose >=2.24.4")
         self.compose(
             row,
             "up",
@@ -114,6 +149,10 @@ class ComposeRuntime:
             raise RuntimeError("Cannot establish runtime container identity")
         if not self.verify({**row, "container_id": cid}):
             raise RuntimeError("Runtime did not establish healthy private routing")
+        if row.get("public"):
+            from deploy.controller.seed import seed_runtime
+
+            seed_runtime(row)
         return cid
 
     def verify(self, row):
@@ -124,6 +163,8 @@ class ComposeRuntime:
             info = json.loads(self._run(["inspect", cid], row))[0]
             labels = info["Config"]["Labels"]
             bindings = info["NetworkSettings"]["Ports"]["8080/tcp"]
+            if row.get("public"):
+                self.profile.verify(row, self)
             return (
                 info["Id"] == cid
                 and info["State"]["Running"]
@@ -136,7 +177,19 @@ class ComposeRuntime:
             return False
 
     def stop(self, row):
-        self.compose(row, "down", "--volumes", "--remove-orphans", "--timeout", "30", timeout=100)
+        # Down needs only the original project/service/network names. Avoid
+        # parsing a public override on a host rejected for old Compose support;
+        # otherwise a failed preflight could reserve a slot forever with no stack.
+        self.compose(
+            row,
+            "down",
+            "--volumes",
+            "--remove-orphans",
+            "--timeout",
+            "30",
+            timeout=100,
+            public_overlay=False,
+        )
         selector = f"label=com.docker.compose.project={self._project(row)}"
         for command in (
             ["ps", "--all", "--quiet"],

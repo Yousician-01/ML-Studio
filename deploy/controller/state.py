@@ -1,6 +1,7 @@
 """Private controller registry, independent of every ML Studio application DB."""
 
 import hashlib
+import hmac
 import math
 import os
 import secrets
@@ -26,6 +27,23 @@ class Settings:
     access_token: str | None = None
     max_body_bytes: int = 51 * 1024 * 1024
 
+    public: bool = False
+    creation_limit: int = 2
+    creation_window: int = 600
+    global_creation_limit: int = 6
+    request_limit: int = 240
+    training_attempts: int = 5
+    public_body_bytes: int = 65536
+    public_workspace_bytes: int = 256 * 1024**2
+    public_backend_memory: int = 2 * 1024**3
+    public_frontend_memory: int = 512 * 1024**2
+    public_proxy_memory: int = 128 * 1024**2
+    public_backend_cpus: float = 1
+    public_frontend_cpus: float = 0.5
+    public_proxy_cpus: float = 0.25
+    public_pids: int = 128
+    public_run_seconds: int = 90
+
     def __post_init__(self):
         origin = urlsplit(self.origin)
         if (
@@ -47,6 +65,34 @@ class Settings:
             or self.max_body_bytes <= 0
         ):
             raise ValueError("Invalid controller capacity, lifetime or body limit")
+        if (
+            any(
+                v < 1
+                for v in (
+                    self.creation_limit,
+                    self.creation_window,
+                    self.global_creation_limit,
+                    self.request_limit,
+                    self.training_attempts,
+                )
+            )
+            or not 1024 <= self.public_body_bytes <= 65536
+            or not 64 * 1024**2 <= self.public_workspace_bytes <= self.public_backend_memory // 4
+            or not 512 * 1024**2 <= self.public_backend_memory <= 8 * 1024**3
+            or not 256 * 1024**2 <= self.public_frontend_memory <= 2 * 1024**3
+            or not 64 * 1024**2 <= self.public_proxy_memory <= 512 * 1024**2
+            or not 32 <= self.public_pids <= 256
+            or not 10 <= self.public_run_seconds <= 120
+            or any(
+                not math.isfinite(v) or not 0.1 <= v <= 2
+                for v in (
+                    self.public_backend_cpus,
+                    self.public_frontend_cpus,
+                    self.public_proxy_cpus,
+                )
+            )
+        ):
+            raise ValueError("Invalid public playground limits")
         if self.access_token is not None and len(self.access_token) < 32:
             raise ValueError("Controller access token must have at least 32 characters")
         state = self.state_dir.expanduser().resolve()
@@ -62,7 +108,33 @@ class Settings:
             ttl_seconds=float(os.environ.get("MLS_CONTROLLER_TTL_SECONDS", "1800")),
             reap_interval=float(os.environ.get("MLS_CONTROLLER_REAP_SECONDS", "5")),
             access_token=os.environ.get("MLS_CONTROLLER_ACCESS_TOKEN"),
+            public=os.environ.get("MLS_CONTROLLER_PUBLIC", "0") == "1",
+            **{
+                name: conversion(os.environ["MLS_PUBLIC_" + name.removeprefix("public_").upper()])
+                for name, conversion in {
+                    "creation_limit": int,
+                    "creation_window": int,
+                    "global_creation_limit": int,
+                    "request_limit": int,
+                    "training_attempts": int,
+                    "public_body_bytes": int,
+                    "public_workspace_bytes": int,
+                    "public_backend_memory": int,
+                    "public_frontend_memory": int,
+                    "public_proxy_memory": int,
+                    "public_backend_cpus": float,
+                    "public_frontend_cpus": float,
+                    "public_proxy_cpus": float,
+                    "public_pids": int,
+                    "public_run_seconds": int,
+                }.items()
+                if "MLS_PUBLIC_" + name.removeprefix("public_").upper() in os.environ
+            },
         )
+
+
+class RateLimited(Exception):
+    pass
 
 
 class CapacityFull(Exception):
@@ -127,6 +199,24 @@ class Store:
                 -- not open sockets or live capacity reservations.
                 CREATE UNIQUE INDEX IF NOT EXISTS assigned_port ON sessions(port);
             """)
+            columns = {r[1] for r in self.connection.execute("PRAGMA table_info(sessions)")}
+            for name, declaration in (
+                ("public", "INTEGER NOT NULL DEFAULT 0"),
+                ("slot", "INTEGER"),
+            ):
+                if name not in columns:
+                    self.connection.execute(f"ALTER TABLE sessions ADD COLUMN {name} {declaration}")
+            self.connection.executescript("""
+                CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON sessions(slot)
+                    WHERE status!='terminated' AND slot IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS limits (
+                    key TEXT PRIMARY KEY, count INTEGER NOT NULL, until REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS attempts (
+                    session_id TEXT NOT NULL, request_id TEXT NOT NULL,
+                    PRIMARY KEY(session_id, request_id)
+                );
+            """)
             self.connection.execute(
                 "INSERT OR IGNORE INTO metadata VALUES('owner', ?)", (uuid4().hex[:12],)
             )
@@ -137,18 +227,77 @@ class Store:
             self.close()
             raise
 
-    def create(self, port):
+    def client_key(self, address):
+        # Store only keyed digests, never raw client addresses. No forwarded
+        # headers are trusted: deployments behind a proxy share its allowance.
+        return hmac.new(self.access_token.encode(), address.encode(), "sha256").hexdigest()
+
+    def _limit(self, key, maximum, seconds):
+        now = time.time()
+        self.connection.execute("DELETE FROM limits WHERE until<=?", (now,))
+        row = self.connection.execute("SELECT count FROM limits WHERE key=?", (key,)).fetchone()
+        if row and row[0] >= maximum:
+            raise RateLimited()
+        self.connection.execute(
+            "INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",
+            (key, now + seconds),
+        )
+
+    def limit(self, key, maximum, seconds=60):
+        with self.guard:
+            self._limit(key, maximum, seconds)
+
+    def training_attempt(self, sid, request_id):
         with self.guard:
             self.connection.execute("BEGIN IMMEDIATE")
             try:
+                if self.connection.execute(
+                    "SELECT 1 FROM attempts WHERE session_id=? AND request_id=?", (sid, request_id)
+                ).fetchone():
+                    self.connection.execute("COMMIT")
+                    return
+                count = self.connection.execute(
+                    "SELECT count(*) FROM attempts WHERE session_id=?", (sid,)
+                ).fetchone()[0]
+                if count >= self.settings.training_attempts:
+                    raise RateLimited()
+                self.connection.execute("INSERT INTO attempts VALUES(?,?)", (sid, request_id))
+                self.connection.execute("COMMIT")
+            except BaseException:
+                self.connection.execute("ROLLBACK")
+                raise
+
+    def create(self, port, client_key=None):
+        with self.guard:
+            self.connection.execute("BEGIN IMMEDIATE")
+            try:
+                if self.settings.public:
+                    if client_key is None:
+                        raise ValueError("Public admission requires a client key")
+                    self._limit(
+                        "create:" + client_key,
+                        self.settings.creation_limit,
+                        self.settings.creation_window,
+                    )
+                    self._limit("create:global", self.settings.global_creation_limit, 60)
                 count = self.connection.execute(
                     "SELECT count(*) FROM sessions WHERE status!='terminated'"
                 ).fetchone()[0]
                 if count >= self.settings.capacity:
+                    # Full-capacity attempts consume admission budget too.
+                    self.connection.execute("COMMIT")
                     raise CapacityFull()
+                used = {
+                    r[0]
+                    for r in self.connection.execute(
+                        "SELECT slot FROM sessions WHERE status!='terminated' AND slot IS NOT NULL"
+                    )
+                }
+                slot = next(n for n in range(8) if n not in used) if self.settings.public else None
                 sid, token = uuid4().hex, secrets.token_urlsafe(32)
                 self.connection.execute(
-                    "INSERT INTO sessions VALUES(?,?,?,?,?,?,NULL,NULL)",
+                    "INSERT INTO sessions(id,token_hash,project,port,status,expires,public,slot) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
                     (
                         sid,
                         checksum(token),
@@ -156,12 +305,15 @@ class Store:
                         port,
                         "starting",
                         time.time() + self.settings.ttl_seconds,
+                        int(self.settings.public),
+                        slot,
                     ),
                 )
                 self.connection.execute("COMMIT")
                 return self.get(sid), token
             except BaseException:
-                self.connection.execute("ROLLBACK")
+                if self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK")
                 raise
 
     def get(self, sid):

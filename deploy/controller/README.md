@@ -1,4 +1,8 @@
-# Private ML Studio Runtime Controller
+# ML Studio Runtime Controller
+
+Private token-gated mode remains the default. The optional anonymous profile and
+its mandatory Linux resource/firewall acceptance gates are documented in
+[PUBLIC.md](PUBLIC.md). Keep it disabled until those checks pass.
 
 This host API orchestrates the existing deploy/container/compose.yaml and its three
 prebuilt local images. It does not build/pull images, replace Nginx, implement ML,
@@ -178,25 +182,18 @@ cleanup, deletion failure, startup/termination races, monitoring and expiry/rest
 They are not a substitute for real Docker, Linux signal, volume-deletion or browser
 acceptance. There are no measured resource/capacity claims for this new controller.
 
-## Public exposure gates (not implemented or certified here)
+## Public exposure gates
 
-- Keep the private creation secret private. Anonymous public admission still needs
-  abuse/rate/connection controls and a reviewed admission policy; a shared key is
-  not a public account system. Add TLS and tested security headers/CSP at ingress.
-- Prove only the authorized gateway can reach runtime endpoints. Loopback is a
-  trusted-host boundary, not protection from other host users or the Cloud Shell
-  account owner, who can access Docker and preview other local ports directly.
-- Validate egress, cloud metadata and cross-session restrictions. Existing Compose
-  networks/resource limits are not a hostile-code sandbox or complete firewall.
-- Add/test dataset shape, preprocessing/model cost, artifact/storage and global
-  training budgets. Session capacity is not a training scheduler or disk quota.
-- Test floods, slow clients, streaming cancellation, memory/disk exhaustion, Docker
-  failure, SIGKILL/restart and expiry under actual load. Keep headroom for the host.
-- Review/pin/scan the existing images and dependencies. Do not treat hash checking,
-  Docker labels or successful local operation as publisher authentication.
-- Approve data/log/tombstone retention, operator access and backup policy. Registry
-  cleanup cannot erase external snapshots/log aggregation. Session expiry deletes
-  the live temporary workspace; it is not a cryptographic secure-erase promise.
+Private mode remains the default. The optional public profile implements anonymous
+admission, persistent rate limits, preloaded-only datasets, bounded visual models,
+hard tmpfs workspace limits, effective resource checks and host firewall preflight.
+See [PUBLIC.md](PUBLIC.md) for every control, configuration, Cloud Shell security
+acceptance and one/two-runtime resource benchmarking instructions.
+
+Public-profile Docker/kernel/browser acceptance, TLS/edge configuration, image and
+host scanning, denial-of-service testing, operational resource measurements and
+retention review remain required before public exposure. Passing private-mode
+acceptance is not public-profile acceptance. Host Docker/root access stays trusted.
 
 No AWS resources, website changes, image rewrites, core API/schema/ML changes or CLI
 integration changes accompany this controller.

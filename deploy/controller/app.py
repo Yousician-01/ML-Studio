@@ -6,13 +6,14 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from deploy.controller.manager import Manager
-from deploy.controller.state import COOKIE, CapacityFull, Settings
+from deploy.controller.state import COOKIE, CapacityFull, RateLimited, Settings
 
 LAUNCHER = """<!doctype html><html lang="en"><meta charset="utf-8">
 <title>ML Studio Runtime Controller</title><h1>Start a private ML Studio session</h1>
@@ -59,6 +60,25 @@ document.getElementById('stop').onclick = async () => {
 };
 poll();
 </script></html>"""
+PUBLIC_LAUNCHER = (
+    LAUNCHER.replace("Start a private ML Studio session", "Start an ML Studio playground session")
+    .replace(
+        "This controller is for private testing. Enter the operator access token.",
+        "Temporary public playground: preloaded synthetic datasets, bounded visual training. "
+        "Uploads and manual Python execution are unavailable. Sessions expire automatically; "
+        "do not enter personal or confidential information.",
+    )
+    .replace(
+        '<input id="token" type="password" autocomplete="off"\n'
+        ' aria-label="Operator access token" required>',
+        "",
+    )
+    .replace("headers:{Authorization:'Bearer '+input.value}", "headers:{}")
+    .replace("  input.value = '';", "  if (input) input.value = '';")
+)
+
+BODY_TIMEOUT_SECONDS = 10
+
 HOP = {
     "connection",
     "keep-alive",
@@ -101,20 +121,57 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         openapi_url=None,
     )
 
+    launcher = PUBLIC_LAUNCHER if settings.public else LAUNCHER
+    inflight = {}
+
+    def rate_error():
+        return HTTPException(
+            429, "Playground allowance reached; try later.", headers={"Retry-After": "60"}
+        )
+
     @app.middleware("http")
     async def boundary(request, call_next):
+        response = None
         if request.headers.get("host", "").lower() != public.netloc.lower():
-            return JSONResponse({"detail": "Unrecognized controller Host."}, status_code=400)
-        if (
+            response = JSONResponse({"detail": "Unrecognized controller Host."}, status_code=400)
+        elif (
             request.method not in {"GET", "HEAD", "OPTIONS"}
             and request.headers.get("origin") != settings.origin
+        ) or (
+            request.headers.get("sec-fetch-site") == "cross-site"
+            and not (
+                request.method in {"GET", "HEAD"}
+                and request.headers.get("sec-fetch-mode") == "navigate"
+                and request.headers.get("sec-fetch-dest") == "document"
+            )
         ):
-            return JSONResponse({"detail": "A same-origin request is required."}, status_code=403)
-        response = await call_next(request)
+            response = JSONResponse(
+                {"detail": "A same-origin request is required."}, status_code=403
+            )
+        elif settings.public:
+            peer = request.client.host if request.client else "unknown"
+            key = app.state.manager.store.client_key(peer)
+            request.state.client_key = key
+            try:
+                app.state.manager.store.limit(
+                    "requests:global", settings.request_limit * settings.capacity
+                )
+                app.state.manager.store.limit("requests:" + key, settings.request_limit)
+            except RateLimited:
+                response = JSONResponse(
+                    {"detail": "Request rate exceeded; try later."},
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
+        if response is None:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Vary"] = "Cookie"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
+        if public.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
     def owner(request, sid=None, *, missing=404):
@@ -135,7 +192,7 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
 
     @app.get("/__controller", response_class=HTMLResponse)
     async def launch_page():
-        return LAUNCHER
+        return launcher
 
     @app.get("/__controller/health")
     async def health():
@@ -146,24 +203,31 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         manager = app.state.manager
         expected = "Bearer " + manager.store.access_token
         supplied = request.headers.get("authorization", "")
-        if len(supplied) > 512 or not hmac.compare_digest(
-            supplied.encode("utf-8"), expected.encode("utf-8")
+        if not settings.public and (
+            len(supplied) > 512
+            or not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
         ):
             raise HTTPException(401, "A valid private controller access token is required.")
         size = 0
         body = bytearray()
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > 4096:
-                raise HTTPException(413, "Session request is too large.")
-            body.extend(chunk)
+        try:
+            async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > 4096:
+                        raise HTTPException(413, "Session request is too large.")
+                    body.extend(chunk)
+        except TimeoutError:
+            raise HTTPException(408, "Session request timed out.") from None
         if body.strip() not in (b"", b"{}"):
             raise HTTPException(422, "Session creation does not accept runtime configuration.")
         existing = manager.store.authorize(request.cookies.get(COOKIE))
         if existing and existing["status"] != "terminated":
             raise HTTPException(409, "Terminate the current session before starting another.")
         try:
-            row, token = manager.create()
+            row, token = manager.create(getattr(request.state, "client_key", None))
+        except RateLimited:
+            raise rate_error() from None
         except CapacityFull:
             raise HTTPException(
                 429, "Runtime capacity is occupied; try later.", headers={"Retry-After": "10"}
@@ -215,13 +279,46 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         if path.startswith("__controller"):
             raise HTTPException(404, "Controller endpoint not found.")
         if not path and not app.state.manager.store.authorize(request.cookies.get(COOKIE)):
-            return HTMLResponse(LAUNCHER)
+            return HTMLResponse(launcher)
         row = owner(request, missing=401)
         usable(row)
         if row["status"] == "starting":
             if not path:
-                return HTMLResponse(LAUNCHER)
+                return HTMLResponse(launcher)
             raise HTTPException(503, "Runtime is starting.", headers={"Retry-After": "2"})
+        public_body = None
+        if row.get("public"):
+            from deploy.controller.public_policy import validate_request
+
+            try:
+                length = int(request.headers.get("content-length", "0"))
+            except ValueError:
+                raise HTTPException(400, "Invalid request length.") from None
+            if length < 0 or length > settings.public_body_bytes:
+                raise HTTPException(413, "Public request body exceeds the limit.")
+            data = bytearray()
+            try:
+                async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
+                    async for chunk in request.stream():
+                        if len(data) + len(chunk) > settings.public_body_bytes:
+                            raise HTTPException(413, "Public request body exceeds the limit.")
+                        data.extend(chunk)
+            except TimeoutError:
+                raise HTTPException(408, "Public request timed out.") from None
+            public_body = bytes(data)
+            payload = validate_request(request.method, "/" + path, public_body)
+            if request.method == "POST" and path.endswith("/runs"):
+                try:
+                    app.state.manager.store.training_attempt(
+                        row["id"], path + ":" + str(UUID(payload["request_id"]))
+                    )
+                except RateLimited:
+                    raise HTTPException(429, "Session training attempt limit reached.") from None
+            # Count complete upstream response lifetimes, not only request headers.
+            if inflight.get(row["id"], 0) >= 4:
+                raise HTTPException(
+                    429, "Too many concurrent runtime requests.", headers={"Retry-After": "2"}
+                )
         if not await asyncio.to_thread(app.state.manager.runtime.verify, row):
             app.state.manager.stop(row["id"], "runtime_unavailable")
             raise HTTPException(503, "Runtime is unavailable; cleanup is scheduled.")
@@ -253,6 +350,20 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                     raise HTTPException(413, "Request body exceeds the runtime limit.")
                 yield chunk
 
+        counted = bool(row.get("public"))
+        if counted:
+            if inflight.get(row["id"], 0) >= 4:
+                raise HTTPException(429, "Too many concurrent runtime requests.")
+            inflight[row["id"]] = inflight.get(row["id"], 0) + 1
+
+        def release():
+            if counted:
+                remaining = inflight.get(row["id"], 1) - 1
+                if remaining:
+                    inflight[row["id"]] = remaining
+                else:
+                    inflight.pop(row["id"], None)
+
         # Per-request clients prevent upstream cookies/connection state from
         # leaking between visitors. Never consult environment proxies or follow redirects.
         client = httpx.AsyncClient(
@@ -263,16 +374,24 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         )
         try:
             upstream = await client.send(
-                client.build_request(request.method, url, headers=headers, content=body()),
+                client.build_request(
+                    request.method,
+                    url,
+                    headers=headers,
+                    content=public_body if public_body is not None else body(),
+                ),
                 stream=True,
             )
         except HTTPException:
+            release()
             await client.aclose()
             raise
         except httpx.HTTPError:
+            release()
             await client.aclose()
             raise HTTPException(502, "Runtime connection failed.") from None
         except BaseException:
+            release()
             await client.aclose()
             raise
         response_hops = HOP | {
@@ -298,6 +417,7 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                     async for chunk in upstream.aiter_raw():
                         yield chunk
             finally:
+                release()
                 await upstream.aclose()
                 await client.aclose()
 

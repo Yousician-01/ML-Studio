@@ -18,7 +18,9 @@ class Manager:
         self.settings = settings
         self.store = Store(settings)
         try:
-            self.runtime = runtime if runtime is not None else ComposeRuntime(self.store.owner)
+            self.runtime = (
+                runtime if runtime is not None else ComposeRuntime(self.store.owner, settings)
+            )
         except BaseException:
             self.store.close()
             raise
@@ -36,7 +38,7 @@ class Manager:
         self.reaper = threading.Thread(target=self._reap, name="mls-expiration", daemon=False)
         self.reaper.start()
 
-    def create(self):
+    def create(self, client_key=None):
         if self.stopping.is_set():
             raise RuntimeError("Controller is shutting down")
         for _ in range(8):
@@ -44,7 +46,7 @@ class Manager:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
             try:
-                row, token = self.store.create(port)
+                row, token = self.store.create(port, client_key)
             except sqlite3.IntegrityError:
                 continue
             self.schedule(row["id"], "start")

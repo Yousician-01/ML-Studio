@@ -1,0 +1,50 @@
+# Public profile requires Docker Compose >= 2.24.4 (!override support).
+# Host firewall preflight is mandatory before creating these bridge networks.
+services:
+  backend:
+    volumes: !override
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: ${MLS_PUBLIC_WORKSPACE_BYTES}
+          mode: 1023
+    dns: [127.0.0.1]
+    mem_limit: ${MLS_PUBLIC_BACKEND_MEMORY}
+    memswap_limit: ${MLS_PUBLIC_BACKEND_MEMORY}
+    cpus: ${MLS_PUBLIC_BACKEND_CPUS}
+    pids_limit: ${MLS_PUBLIC_PIDS}
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+  frontend:
+    dns: [127.0.0.1]
+    mem_limit: ${MLS_PUBLIC_FRONTEND_MEMORY}
+    memswap_limit: ${MLS_PUBLIC_FRONTEND_MEMORY}
+    cpus: ${MLS_PUBLIC_FRONTEND_CPUS}
+    pids_limit: ${MLS_PUBLIC_PIDS}
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+  web:
+    networks: !override [application]
+    dns: [127.0.0.1]
+    mem_limit: ${MLS_PUBLIC_PROXY_MEMORY}
+    memswap_limit: ${MLS_PUBLIC_PROXY_MEMORY}
+    cpus: ${MLS_PUBLIC_PROXY_CPUS}
+    pids_limit: ${MLS_PUBLIC_PIDS}
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+volumes: !override {}
+networks: !override
+  application:
+    internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: ${MLS_PUBLIC_BRIDGE}
