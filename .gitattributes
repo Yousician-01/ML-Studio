@@ -1,2 +1,6 @@
 backend/tests/golden/*.py.txt text eol=lf
 scripts/bootstrap-cli.sh text eol=lf
+
+# Linux container deployment files must survive Windows checkouts unchanged.
+deploy/container/** text eol=lf
+.dockerignore text eol=lf
