@@ -1,0 +1,126 @@
+"""Bounded lifecycle jobs; access is revoked before asynchronous teardown."""
+
+import logging
+import socket
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from deploy.controller.runtime import ComposeRuntime
+from deploy.controller.state import Store
+
+LOG = logging.getLogger(__name__)
+
+
+class Manager:
+    def __init__(self, settings, runtime=None):
+        self.settings = settings
+        self.store = Store(settings)
+        try:
+            self.runtime = runtime if runtime is not None else ComposeRuntime(self.store.owner)
+        except BaseException:
+            self.store.close()
+            raise
+        self.jobs = set()
+        self.guard = threading.Lock()
+        self.stopping = threading.Event()
+        self.pool = ThreadPoolExecutor(
+            max_workers=settings.capacity + 1, thread_name_prefix="mls-runtime"
+        )
+        # A previous controller's in-flight start may have partially created a
+        # stack. Never relaunch it or assume its data/resources were removed.
+        for row in self.store.active():
+            self.store.stop(row["id"], "controller_restarted")
+        self.sweep()
+        self.reaper = threading.Thread(target=self._reap, name="mls-expiration", daemon=False)
+        self.reaper.start()
+
+    def create(self):
+        if self.stopping.is_set():
+            raise RuntimeError("Controller is shutting down")
+        for _ in range(8):
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            try:
+                row, token = self.store.create(port)
+            except sqlite3.IntegrityError:
+                continue
+            self.schedule(row["id"], "start")
+            return row, token
+        raise RuntimeError("Cannot reserve an instance endpoint")
+
+    def schedule(self, sid, action):
+        with self.guard:
+            if sid in self.jobs:
+                return
+            self.jobs.add(sid)
+            try:
+                self.pool.submit(self._job, sid, action)
+            except BaseException:
+                self.jobs.discard(sid)
+                raise
+
+    def _cleanup(self, sid):
+        try:
+            self.runtime.stop(self.store.get(sid))
+            self.store.terminated(sid)
+        except Exception as error:
+            # Keep status/capacity occupied and retry; never claim deletion when
+            # Docker is unavailable. Do not expose Docker stderr or credentials.
+            LOG.warning("Runtime cleanup pending (%s)", type(error).__name__)
+
+    def _job(self, sid, action):
+        try:
+            row = self.store.get(sid)
+            if action == "start" and row["status"] == "starting":
+                cid = self.runtime.start(row)
+                if row["expires"] <= time.time():
+                    self.store.stop(sid, "expired")
+                self.store.ready(sid, cid)
+            elif action == "check" and row["status"] == "ready":
+                if not self.runtime.verify(row):
+                    self.store.stop(sid, "runtime_unavailable")
+        except Exception as error:
+            LOG.warning("Runtime operation failed (%s)", type(error).__name__)
+            self.store.stop(sid, "startup_failed")
+        finally:
+            try:
+                if self.store.get(sid)["status"] == "stopping":
+                    self._cleanup(sid)
+            finally:
+                with self.guard:
+                    self.jobs.discard(sid)
+
+    def stop(self, sid, reason="terminated_by_owner"):
+        self.store.stop(sid, reason)
+        self.schedule(sid, "stop")
+
+    def sweep(self):
+        for row in self.store.active():
+            if row["expires"] <= time.time():
+                self.store.stop(row["id"], "expired")
+                row = self.store.get(row["id"])
+            if row["status"] == "stopping":
+                self.schedule(row["id"], "stop")
+            elif row["status"] == "ready":
+                self.schedule(row["id"], "check")
+
+    def _reap(self):
+        while not self.stopping.wait(self.settings.reap_interval):
+            try:
+                self.sweep()
+            except Exception as error:
+                LOG.warning("Runtime reconciliation deferred (%s)", type(error).__name__)
+
+    def close(self):
+        self.stopping.set()
+        self.reaper.join()
+        for row in self.store.active():
+            self.stop(row["id"], "controller_shutdown")
+        self.pool.shutdown(wait=True)
+        # Cover a stop arriving between a job's final check and job removal.
+        for row in self.store.active():
+            self._cleanup(row["id"])
+        self.store.close()
