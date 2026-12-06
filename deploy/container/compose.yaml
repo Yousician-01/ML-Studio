@@ -1,0 +1,74 @@
+# One private application instance per Compose project. Local validation only;
+# anonymous routing, quotas, TLS and expiration belong to the later gateway.
+services:
+  backend:
+    image: mlstudio-container-backend:local
+    build:
+      context: ../..
+      dockerfile: deploy/container/backend.Dockerfile
+    init: true
+    environment:
+      MLSTUDIO_HOME: /data/workspace
+      MLSTUDIO_CODE_EXECUTION_ENABLED: "false"
+      MLSTUDIO_RUN_TIMEOUT_SECONDS: "${MLSTUDIO_RUN_TIMEOUT_SECONDS:-120}"
+    volumes:
+      - workspace:/data
+    networks: [application]
+    read_only: true
+    tmpfs:
+      - /tmp:size=134217728,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 2g
+    pids_limit: 256
+    stop_grace_period: 60s
+  frontend:
+    image: mlstudio-container-frontend:local
+    build:
+      context: ../..
+      dockerfile: deploy/container/frontend.Dockerfile
+    init: true
+    networks: [application]
+    read_only: true
+    tmpfs:
+      - /tmp:size=67108864,mode=1777
+      - /app/.next/cache:size=67108864,uid=10001,gid=10001,mode=0750
+      - /app/.next/server/route-cache:size=67108864,uid=10001,gid=10001,mode=0750
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    stop_grace_period: 20s
+  web:
+    image: mlstudio-container-proxy:local
+    build:
+      context: ../..
+      dockerfile: deploy/container/proxy.Dockerfile
+    init: true
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+      frontend:
+        condition: service_healthy
+        restart: true
+    ports:
+      - "${MLSTUDIO_BIND_ADDRESS:-127.0.0.1}:${MLSTUDIO_HTTP_PORT:-8080}:8080"
+    networks: [application, ingress]
+    read_only: true
+    tmpfs:
+      - /tmp:size=67108864,uid=101,gid=101,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    stop_grace_period: 20s
+networks:
+  application:
+    internal: true
+  ingress: {}
+volumes:
+  workspace: {}
