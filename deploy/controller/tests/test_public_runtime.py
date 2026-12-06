@@ -51,6 +51,45 @@ def test_firewall_exact_semantics_and_both_hooks():
     assert not policy_matches({"nftables": []}, expected)
 
 
+def test_firewall_matches_nft_serialized_set_comparisons():
+    expected = firewall_policy("a" * 12)
+
+    actual = {
+        "nftables": [
+            copy.deepcopy(item["add"])
+            for item in expected["nftables"]
+        ]
+    }
+
+    def serialize_sets(value):
+        if isinstance(value, list):
+            return [serialize_sets(item) for item in value]
+
+        if isinstance(value, dict):
+            result = {
+                key: serialize_sets(item)
+                for key, item in value.items()
+            }
+
+            match = result.get("match")
+            if (
+                isinstance(match, dict)
+                and match.get("op") == "in"
+                and isinstance(match.get("right"), dict)
+                and "set" in match["right"]
+            ):
+                match["op"] = "=="
+
+            return result
+
+        return value
+
+    actual["nftables"] = serialize_sets(actual["nftables"])
+
+    assert policy_matches(actual, expected)
+
+
+
 def test_preflight_reads_only_and_fails_closed(monkeypatch):
     value = profile()
     commands = []
