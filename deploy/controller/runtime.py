@@ -1,12 +1,15 @@
 """Bounded Docker CLI adapter: reuse existing prebuilt Compose deployment only."""
 
 import json
+import logging
 import os
 import re
 import shutil
 import signal
 import subprocess
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 COMPOSE = Path(__file__).resolve().parents[1] / "container/compose.yaml"
 
@@ -194,15 +197,35 @@ class ComposeRuntime:
             bindings = info["NetworkSettings"]["Ports"]["8080/tcp"]
             if row.get("public"):
                 self.profile.verify(row, self)
-            return (
-                info["Id"] == cid
-                and info["State"]["Running"]
-                and info["State"]["Health"]["Status"] == "healthy"
-                and labels["com.docker.compose.project"] == row["project"]
-                and labels["com.docker.compose.service"] == "web"
-                and bindings == [{"HostIp": "127.0.0.1", "HostPort": str(row["port"])}]
+
+            state = info["State"]
+            health = state.get("Health") or {}
+
+            checks = {
+                "container_id": info["Id"] == cid,
+                "running": state["Running"] is True,
+                "healthy": health.get("Status") == "healthy",
+                "project_label": labels.get("com.docker.compose.project") == row["project"],
+                "service_label": labels.get("com.docker.compose.service") == "web",
+                "loopback_port_binding": bindings == [
+                    {"HostIp": "127.0.0.1", "HostPort": str(row["port"])}
+                ],
+            }
+
+            failed = [name for name, passed in checks.items() if not passed]
+
+            if failed:
+                logger.warning(
+                    "Runtime verification failed: %s",
+                    ", ".join(failed),
+                )
+            return not failed
+        except (RuntimeError, KeyError, ValueError, IndexError, TypeError, AttributeError) as error:
+            logger.warning(
+                "Runtime verification could not complete: %s: %s",
+                type(error).__name__,
+                str(error)[:1000],
             )
-        except (RuntimeError, KeyError, ValueError, IndexError, TypeError):
             return False
 
     def stop(self, row):
