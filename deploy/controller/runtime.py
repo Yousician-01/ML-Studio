@@ -222,7 +222,7 @@ class ComposeRuntime:
             return not failed
         except (RuntimeError, KeyError, ValueError, IndexError, TypeError, AttributeError) as error:
             logger.warning(
-                "Runtime verification could not complete: %s: %s",                
+                "Runtime verification could not complete: %s: %s",
                 type(error).__name__,
                 str(error)[:1000],
             )
