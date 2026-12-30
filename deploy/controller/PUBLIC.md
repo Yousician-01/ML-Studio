@@ -26,9 +26,13 @@ and deletion. Cross-site Fetch Metadata requests and unexpected Hosts are denied
 There is no CORS allowance. Use a dedicated origin with TLS; do not put unrelated
 applications on that origin or expose the upstream runtime ports.
 
-Public visitors receive three independent, synthetic 120-row demonstration
-Projects: binary classification, regression and multiclass classification. Each
-has four source columns, a selected target and a ready, bounded visual pipeline.
+Public visitors receive three independent synthetic demonstration Projects.
+Binary and multiclass classification each have 120 rows and four source columns.
+The daily-demand regression demo has 365 dates spanning 2025 and five source
+columns. Its datetime source feeds month, day-of-week and day-of-year extraction,
+with numeric/categorical predictors and a numeric demand target. The supported
+80/20 random split demonstrates datetime feature engineering; it is not a
+chronological forecasting backtest. Each Project has a ready visual pipeline.
 Visitors may inspect Data/Explore, change semantics, Prepare, configure Train,
 run visual models, Evaluate, compare Runs and inspect generated/historical code.
 
@@ -79,7 +83,7 @@ Public pipeline JSON is finite, duplicate-key-free and bounded in size/depth:
 maps/boundaries 100 entries, bins/quantiles at most 100. Random Forest permits at
 most 100 trees, Logistic Regression at most 1000 iterations and C <=100, explicit
 tree depth at most 20, Ridge alpha <=10000. Default unlimited tree depth is safe
-here because uploads are denied and source rows are fixed at 120 (and cannot grow
+here because uploads are denied and source rows are bounded at 365 (and cannot grow
 through the supported transformations). Existing backend validation still applies.
 No arbitrary Python, shell, URL input or Python execution endpoint is enabled.
 
@@ -282,8 +286,8 @@ framework.
 The development machine has no Docker CLI/engine. Automated tests use fake Docker
 operations and actual controller ASGI/SQLite behavior, not a container substitute
 for acceptance. A separate optional backend contract test migrates a fresh
-**temporary** database and verifies all three seeded Projects have 120 rows, four
-columns, ready configuration and ready generated code through the actual API.
+**temporary** database and verifies the seeded Projects have their expected bounded row/column counts,
+ready configuration and ready generated code through the actual API.
 It skips when the backend development dependencies/package are unavailable.
 
 Run from the repository root with the existing backend development environment:
@@ -306,3 +310,13 @@ One upstream Starlette TestClient/httpx deprecation warning remains; no dependen
 changes were made. No full ML suite, model execution or Docker acceptance was
 claimed from these checks. Public-smoke training executes real models only when
 explicitly run on the target Docker host.
+
+The daily-demand seed change is host-controller code. Update the reviewed
+controller checkout and restart the controller through the normal maintenance
+workflow; only newly created sessions receive the revised demo. Existing sessions
+retain their dataset artifacts. No backend image rebuild is required:
+`deploy/container/backend.Dockerfile` copies backend sources and container
+entrypoints, not `deploy/controller/seed.py`. No frontend/proxy image rebuild or
+trusted privileged bundle update is needed for this seed-only change. Verify a
+fresh regression Project's datetime source, extracted features and training on
+Linux before release. No EC2 host was edited during implementation.
