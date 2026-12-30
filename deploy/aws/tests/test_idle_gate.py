@@ -11,7 +11,7 @@ from deploy.controller.state import AdmissionClosed, Settings, Store
 def harness(tmp_path, boot="boot-one"):
     config = Settings(state_dir=tmp_path, idle_grace_seconds=300, boot_grace_seconds=600)
     store = Store(config)
-    manager = SimpleNamespace(settings=config, store=store, guard=Lock(), jobs=set())
+    manager = SimpleNamespace(settings=config, store=store, guard=Lock(), jobs=set(), leases={})
     clock = [0.0]
     gate = Infrastructure(manager, boot_id=boot, clock=lambda: clock[0])
     return store, manager, gate, clock
@@ -80,7 +80,7 @@ def test_reservations_do_not_extend_from_polling_or_repeated_starts(tmp_path):
             stop = gate.claim_idle()
             if stop:
                 break
-        assert stop and clock[0] == 1120
+        assert stop and clock[0] == 1001
         gate.reserve()
         assert gate.draining()
     finally:

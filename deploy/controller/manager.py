@@ -13,6 +13,10 @@ from deploy.controller.state import Store
 LOG = logging.getLogger(__name__)
 
 
+class PresenceChecking(RuntimeError):
+    pass
+
+
 class Manager:
     def __init__(self, settings, runtime=None):
         self.settings = settings
@@ -28,6 +32,8 @@ class Manager:
         self.guard = threading.RLock()
         self.leases = {}
         self.bindings = {}
+        self.absence_checks = {}
+        self.presence_checking = set()
         self.stopping = threading.Event()
         self.pool = ThreadPoolExecutor(
             max_workers=settings.capacity + 1, thread_name_prefix="mls-runtime"
@@ -105,6 +111,9 @@ class Manager:
                         self.bindings[sid] = endpoint
                 self.store.ready(sid, cid)
             elif action == "check" and row["status"] == "ready":
+                self.check_presence(row)
+                if self.store.get(sid)["status"] != "ready":
+                    return
                 try:
                     self.resolve(row)
                 except (OSError, RuntimeError, ValueError):
@@ -126,6 +135,8 @@ class Manager:
 
     def acquire(self, sid):
         with self.guard:
+            if sid in self.presence_checking:
+                raise PresenceChecking("Checking presence")
             if not self.live(sid):
                 raise RuntimeError("Runtime access revoked")
             self.leases[sid] = self.leases.get(sid, 0) + 1
@@ -156,6 +167,38 @@ class Manager:
     def stop(self, sid, reason="terminated_by_owner"):
         self.store.stop(sid, reason)
         self.schedule(sid, "stop")
+
+    def check_presence(self, row):
+        if not row.get("public") or row["status"] != "ready":
+            return
+        seen = row.get("last_seen_at")
+        if seen is None or time.time() - seen < self.settings.presence_seconds:
+            self.absence_checks.pop(row["id"], None)
+            return
+        # Admission holds a routing lease through the upstream response. Close
+        # the check/admission race under the same guard used by acquire().
+        with self.guard:
+            if self.leases.get(row["id"]):
+                return
+            self.presence_checking.add(row["id"])
+        try:
+            began = self.absence_checks.setdefault(row["id"], time.monotonic())
+            try:
+                busy = self.runtime.training_active(row)
+            except (OSError, RuntimeError, ValueError):
+                busy = time.monotonic() - began < self.settings.public_run_seconds + 30
+            busy = busy and time.monotonic() - began < self.settings.public_run_seconds + 30
+            with self.guard, self.store.guard:
+                fresh = self.store.get(row["id"])
+                if (
+                    not busy
+                    and fresh["status"] == "ready"
+                    and time.time() - fresh["last_seen_at"] >= self.settings.presence_seconds
+                ):
+                    self.store.stop(row["id"], "browser_abandoned")
+        finally:
+            with self.guard:
+                self.presence_checking.discard(row["id"])
 
     def sweep(self):
         for row in self.store.active():
