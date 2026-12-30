@@ -49,9 +49,65 @@ def test_curated_seed_uses_actual_backend_contract_and_ready_models(tmp_path, mo
         for project in projects:
             path = "/projects/" + project["id"]
             dataset = backend.get(path + "/dataset").json()
-            assert dataset["row_count"] == 120 and dataset["column_count"] == 4
+            regression = project["ml_objective"] == "regression"
+            assert dataset["row_count"] == (365 if regression else 120)
+            assert dataset["column_count"] == (5 if regression else 4)
+            if regression:
+                columns = {column["name"]: column for column in dataset["columns"]}
+                assert columns["date"]["effective_semantic_type"] == "datetime"
             pipeline = backend.get(path + "/pipeline").json()
             assert pipeline["configuration_ready"]
+            if regression:
+                import io
+
+                import numpy as np
+                import pandas as pd
+                from mlstudio.temporal_runtime_v1 import TemporalFeatures
+                from sklearn.compose import ColumnTransformer
+                from sklearn.linear_model import LinearRegression
+                from sklearn.model_selection import train_test_split
+                from sklearn.pipeline import Pipeline
+                from sklearn.preprocessing import OneHotEncoder
+
+                assert columns["date"]["inferred_semantic_type"] == "datetime"
+                ir = pipeline["ir"]
+                assert not ir["features"]["date"]["included"]
+                assert ir["temporal"]["sources"]["date"]["format"] == "ISO8601"
+                frame = pd.read_csv(io.BytesIO(seed.demo_csv("regression")))
+                numeric = [
+                    "temperature",
+                    "promotion",
+                    "calendar_month",
+                    "calendar_day_of_week",
+                    "calendar_day_of_year",
+                ]
+                model = Pipeline(
+                    [
+                        ("temporal", TemporalFeatures(ir["temporal"])),
+                        (
+                            "preprocessor",
+                            ColumnTransformer(
+                                [
+                                    ("numeric", "passthrough", numeric),
+                                    (
+                                        "category",
+                                        OneHotEncoder(handle_unknown="ignore"),
+                                        ["day_type"],
+                                    ),
+                                ]
+                            ),
+                        ),
+                        ("model", LinearRegression()),
+                    ]
+                )
+                train, test = train_test_split(
+                    frame,
+                    test_size=ir["split"]["test_size"],
+                    random_state=ir["split"]["random_seed"],
+                )
+                model.fit(train.drop(columns="demand"), train["demand"])
+                predictions = model.predict(test.drop(columns="demand"))
+                assert len(predictions) == len(test) and np.isfinite(predictions).all()
             body = json.dumps({"revision": pipeline["revision"], "ir": pipeline["ir"]}).encode()
             assert validate_request("PATCH", "/api/v1" + path + "/pipeline", body) is None
             assert backend.get(path + "/code").json()["ready"]
@@ -88,3 +144,19 @@ def test_seed_does_not_connect_before_endpoint_verification(monkeypatch):
     with pytest.raises(RuntimeError, match="Readiness"):
         seed.seed_runtime({"id": "fixture"}, failed)
     client.assert_not_called()
+
+
+def test_daily_demand_is_a_deterministic_year_of_iso_dates():
+    import csv
+    import io
+    from datetime import date
+
+    data = seed.demo_csv("regression")
+    assert data == seed.demo_csv("regression")
+    rows = list(csv.DictReader(io.StringIO(data.decode())))
+    dates = [date.fromisoformat(row["date"]) for row in rows]
+    assert len(rows) == 365 and len(set(dates)) == 365
+    assert dates[0] == date(2025, 1, 1) and dates[-1] == date(2025, 12, 31)
+    assert {row["day_type"] for row in rows} == {"weekday", "weekend"}
+    assert all(float(row["demand"]) > 0 for row in rows)
+    assert float(rows[-1]["demand"]) > float(rows[0]["demand"])
