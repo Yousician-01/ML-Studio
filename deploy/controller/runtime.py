@@ -251,6 +251,26 @@ class ComposeRuntime:
             logger.warning("Runtime verification could not complete (%s)", type(error).__name__)
             return False
 
+    def training_active(self, row):
+        endpoint = self.resolve(row)
+        try:
+            with httpx.Client(
+                base_url=endpoint.url, trust_env=False, follow_redirects=False, timeout=3
+            ) as client:
+                projects = client.get("/api/v1/projects")
+                projects.raise_for_status()
+                for project in projects.json():
+                    response = client.get(f"/api/v1/projects/{project['id']}/runs/capacity")
+                    response.raise_for_status()
+                    value = response.json().get("occupied")
+                    if type(value) is not bool:
+                        raise ValueError("Invalid execution capacity")
+                    if value:
+                        return True
+                return False
+        except httpx.HTTPError:
+            raise RuntimeError("Execution capacity unavailable") from None
+
     def stop(self, row):
         # Down needs only the original project/service/network names. Avoid
         # parsing a public override on a host rejected for old Compose support;

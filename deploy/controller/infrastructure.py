@@ -54,11 +54,18 @@ class Infrastructure:
         with self.store.guard:
             state = self._load()
             now = self.clock()
-            if not state["draining"] and now >= state["next_reservation"]:
+            active = self.store.connection.execute(
+                "SELECT 1 FROM sessions WHERE status!='terminated' LIMIT 1"
+            ).fetchone()
+            if (
+                not state["draining"]
+                and not active
+                and (now >= state["next_reservation"] or state.get("reservation_used", False))
+            ):
                 state.update(
+                    reservation_used=False,
                     reserved_until=now + self.settings.launch_hold_seconds,
                     next_reservation=now + self.settings.reservation_cooldown_seconds,
-                    idle_since=None,
                 )
                 self._save(state)
             return not state["draining"]
@@ -75,16 +82,15 @@ class Infrastructure:
                     "SELECT 1 FROM sessions WHERE status!='terminated' LIMIT 1"
                 ).fetchone()
                 if not state["draining"]:
-                    if (
-                        active
-                        or self.manager.jobs
-                        or now < self.settings.boot_grace_seconds
-                        or now < state["reserved_until"]
-                    ):
+                    if active or self.manager.jobs or self.manager.leases:
                         state["idle_since"] = None
                     elif state["idle_since"] is None:
                         state["idle_since"] = now
-                    elif now - state["idle_since"] >= self.settings.idle_grace_seconds:
+                    elif (
+                        now - state["idle_since"] >= self.settings.idle_grace_seconds
+                        and now >= self.settings.boot_grace_seconds
+                        and now >= state["reserved_until"]
+                    ):
                         state["draining"] = True
                 self._save(state)
                 self.store.connection.execute("COMMIT")

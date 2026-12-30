@@ -34,6 +34,8 @@ class Settings:
     launch_hold_seconds: int = 120
     reservation_cooldown_seconds: int = 900
 
+    presence_seconds: int = 180
+    proxy_secret: str | None = None
     public: bool = False
     creation_limit: int = 2
     creation_window: int = 600
@@ -52,6 +54,10 @@ class Settings:
     public_run_seconds: int = 90
 
     def __post_init__(self):
+        if self.public and self.ttl_seconds > 1800:
+            raise ValueError("Public sessions cannot exceed 1800 seconds")
+        if self.proxy_secret is not None and len(self.proxy_secret) < 32:
+            raise ValueError("Proxy secret must contain at least 32 characters")
         origin = urlsplit(self.origin)
         if (
             origin.scheme not in {"http", "https"}
@@ -125,6 +131,7 @@ class Settings:
             ttl_seconds=float(os.environ.get("MLS_CONTROLLER_TTL_SECONDS", "1800")),
             reap_interval=float(os.environ.get("MLS_CONTROLLER_REAP_SECONDS", "5")),
             access_token=os.environ.get("MLS_CONTROLLER_ACCESS_TOKEN"),
+            proxy_secret=os.environ.get("MLS_CONTROLLER_PROXY_SECRET"),
             infrastructure_token=os.environ.get("MLS_CONTROLLER_INFRA_TOKEN"),
             idle_grace_seconds=int(os.environ.get("MLS_HOST_IDLE_SECONDS", "300")),
             boot_grace_seconds=int(os.environ.get("MLS_HOST_BOOT_GRACE_SECONDS", "600")),
@@ -231,6 +238,7 @@ class Store:
             for name, declaration in (
                 ("public", "INTEGER NOT NULL DEFAULT 0"),
                 ("slot", "INTEGER"),
+                ("last_seen_at", "REAL"),
             ):
                 if name not in columns:
                     self.connection.execute(f"ALTER TABLE sessions ADD COLUMN {name} {declaration}")
@@ -307,19 +315,29 @@ class Store:
                 if self.settings.public:
                     if client_key is None:
                         raise ValueError("Public admission requires a client key")
+                    self._limit("attempt:" + client_key, 10, 60)
+                    self._limit("attempt:global", 30, 60)
+                count = self.connection.execute(
+                    "SELECT count(*) FROM sessions WHERE status!='terminated'"
+                ).fetchone()[0]
+                if count >= self.settings.capacity:
+                    # Attempts are charged independently of successful allocation.
+                    self.connection.execute("COMMIT")
+                    raise CapacityFull()
+                if self.settings.public:
                     self._limit(
                         "create:" + client_key,
                         self.settings.creation_limit,
                         self.settings.creation_window,
                     )
                     self._limit("create:global", self.settings.global_creation_limit, 60)
-                count = self.connection.execute(
-                    "SELECT count(*) FROM sessions WHERE status!='terminated'"
-                ).fetchone()[0]
-                if count >= self.settings.capacity:
-                    # Full-capacity attempts consume admission budget too.
-                    self.connection.execute("COMMIT")
-                    raise CapacityFull()
+                if gate:
+                    protection = json.loads(gate[0])
+                    protection.update(reserved_until=0, idle_since=None, reservation_used=True)
+                    self.connection.execute(
+                        "UPDATE metadata SET value=? WHERE key='infrastructure'",
+                        (json.dumps(protection),),
+                    )
                 used = {
                     r[0]
                     for r in self.connection.execute(
@@ -375,10 +393,26 @@ class Store:
     def ready(self, sid, container_id):
         with self.guard:
             self.connection.execute(
-                "UPDATE sessions SET status='ready',container_id=? "
+                "UPDATE sessions SET status='ready',container_id=?,last_seen_at=? "
                 "WHERE id=? AND status='starting'",
-                (container_id, sid),
+                (container_id, time.time(), sid),
             )
+
+    def heartbeat(self, sid):
+        with self.guard:
+            row = self.get(sid)
+            if (
+                not row
+                or not row["public"]
+                or row["status"] != "ready"
+                or row["expires"] <= time.time()
+            ):
+                return False
+            if row["last_seen_at"] is None or time.time() - row["last_seen_at"] >= 5:
+                self.connection.execute(
+                    "UPDATE sessions SET last_seen_at=? WHERE id=?", (time.time(), sid)
+                )
+            return True
 
     def stop(self, sid, reason):
         with self.guard:
