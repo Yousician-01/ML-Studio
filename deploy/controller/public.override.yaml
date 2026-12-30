@@ -30,6 +30,7 @@ services:
         max-size: "5m"
         max-file: "2"
   web:
+    ports: !override []
     networks: !override [application]
     dns: [127.0.0.1]
     mem_limit: ${MLS_PUBLIC_PROXY_MEMORY}

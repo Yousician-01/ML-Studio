@@ -375,6 +375,17 @@ def main():
                 runner = ComposeRuntime(owner, settings)
             if owner != runner.owner or not runner.verify(row):
                 raise RuntimeError("Public runtime identity/resource verification failed")
+            runner._check_public_config(row)
+            endpoint = runner.resolve(row)
+            report.setdefault("routing", []).append(
+                {
+                    "session_id": row["id"],
+                    "container_id": endpoint.container_id,
+                    "network_id": endpoint.network_id,
+                    "internal_ready": True,
+                    "published_ports": False,
+                }
+            )
         report["admission_isolation"] = admission_isolation(client, sessions)
         if args.train:
             scoped_ids = [

@@ -32,6 +32,13 @@ class FakeRuntime:
     def verify(self, row):
         return row["project"] in self.live
 
+    def resolve(self, row):
+        from deploy.controller.endpoint import RuntimeEndpoint
+
+        if not self.verify(row):
+            raise RuntimeError("Fixture unavailable")
+        return RuntimeEndpoint(f"http://127.0.0.1:{row['port']}", row["container_id"])
+
     def stop(self, row):
         if self.fail_stop:
             raise RuntimeError("fixture cleanup failure")

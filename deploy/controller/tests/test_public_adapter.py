@@ -98,10 +98,12 @@ def test_public_start_accepts_actual_docker_info_json_field_names():
         "CpuCfsPeriod": True,
     }
     runner._run = Mock(side_effect=[json.dumps(host), "2.24.4"])
+    runner._check_public_config = Mock()
     runner.compose = Mock(side_effect=["", "c" * 64])
     runner.verify = Mock(return_value=True)
+    runner.resolve = Mock()
     from unittest.mock import patch
 
     with patch("deploy.controller.seed.seed_runtime") as seed:
         assert runner.start(item) == "c" * 64
-        seed.assert_called_once_with(item)
+        seed.assert_called_once_with({**item, "container_id": "c" * 64}, runner.resolve)
