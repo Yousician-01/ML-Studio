@@ -97,7 +97,7 @@ def _pipeline(data):
     _bounded(ir)
     if not isinstance(ir.get("features", {}), dict) or len(ir.get("features", {})) > 16:
         _reject(422)
-    # Curated datasets contain at most 200 rows. An unconstrained tree depth
+    # Curated datasets contain at most 365 rows. An unconstrained tree depth
     # is therefore structurally bounded by the row count; preserve core defaults.
     model = ir.get("model")
     if model is not None:

@@ -2,6 +2,8 @@
 
 import csv
 import io
+import math
+from datetime import date, timedelta
 
 import httpx
 
@@ -11,14 +13,31 @@ OBJECTIVES = ("binary_classification", "regression", "multiclass_classification"
 def demo_csv(objective):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\n")
+    if objective == "regression":
+        writer.writerow(("date", "temperature", "promotion", "day_type", "demand"))
+        for i in range(365):
+            day = date(2025, 1, 1) + timedelta(days=i)
+            weekend = day.weekday() >= 5
+            promotion = int(i % 14 == 0)
+            seasonal = math.sin(2 * math.pi * i / 365)
+            temperature = round(18 + 10 * seasonal, 2)
+            demand = round(100 + 0.12 * i + 18 * weekend + 25 * promotion + 12 * seasonal, 2)
+            writer.writerow(
+                (
+                    day.isoformat(),
+                    temperature,
+                    promotion,
+                    "weekend" if weekend else "weekday",
+                    demand,
+                )
+            )
+        return stream.getvalue().encode("utf-8")
     writer.writerow(("experience", "activity", "segment", "outcome"))
     for i in range(120):
         experience, activity = 1 + i % 20, 5 + (i * 7) % 37
         segment = ("North", "South", "West")[i % 3]
         outcome = ("No", "Yes")[i % 2]
-        if objective == "regression":
-            outcome = round(10 + 2.4 * experience + 0.7 * activity + i % 5, 2)
-        elif objective == "multiclass_classification":
+        if objective == "multiclass_classification":
             outcome = ("Bronze", "Silver", "Gold")[i % 3]
         writer.writerow((experience, activity, segment, outcome))
     return stream.getvalue().encode("utf-8")
@@ -52,7 +71,7 @@ def seed_runtime(row, resolve):
         for objective in OBJECTIVES:
             title = {
                 "binary_classification": "Predict customer response",
-                "regression": "Estimate customer value",
+                "regression": "Engineer date features for daily demand",
                 "multiclass_classification": "Classify customer tier",
             }[objective]
             project = request(
@@ -61,15 +80,33 @@ def seed_runtime(row, resolve):
                 json={
                     "name": title,
                     "ml_objective": objective,
-                    "problem_statement": "Explore synthetic data using visual machine learning.",
-                    "description": "Synthetic demo: 120 rows. No personal information.",
+                    "problem_statement": (
+                        "Extract calendar features to explain synthetic daily demand."
+                        if objective == "regression"
+                        else "Explore synthetic data using visual machine learning."
+                    ),
+                    "description": (
+                        "Synthetic daily demand for 2025: 365 rows, trend, "
+                        "weekly and seasonal variation. Datetime feature-engineering demo "
+                        "using a random 80/20 split, not a forecasting backtest."
+                        if objective == "regression"
+                        else "Synthetic demo: 120 rows. No personal information."
+                    ),
                 },
             )
             path = f"/projects/{project['id']}"
             dataset = request(
                 "POST",
                 path + "/dataset",
-                files={"file": ("synthetic_demo.csv", demo_csv(objective), "text/csv")},
+                files={
+                    "file": (
+                        "synthetic_daily_demand_2025.csv"
+                        if objective == "regression"
+                        else "synthetic_demo.csv",
+                        demo_csv(objective),
+                        "text/csv",
+                    )
+                },
             )
             request(
                 "PATCH",
@@ -77,8 +114,16 @@ def seed_runtime(row, resolve):
                 json={
                     "dataset_id": dataset["id"],
                     "revision": dataset["revision"],
-                    "target_column": "outcome",
+                    "target_column": "demand" if objective == "regression" else "outcome",
                     "semantic_overrides": {
+                        "date": "datetime",
+                        "temperature": "continuous",
+                        "promotion": "binary",
+                        "day_type": "categorical",
+                        "demand": "continuous",
+                    }
+                    if objective == "regression"
+                    else {
                         "experience": "continuous",
                         "activity": "continuous",
                         "segment": "categorical",
@@ -90,6 +135,24 @@ def seed_runtime(row, resolve):
             if objective == "regression":
                 ir["model"] = {"type": "linear_regression", "parameters": {"fit_intercept": True}}
                 ir["split"] = {"test_size": 0.2, "random_seed": 42}
+                ir["temporal"] = {
+                    "version": "temporal-v1",
+                    "sources": {"date": {"format": "ISO8601", "naive": "utc", "invalid": "reject"}},
+                    "features": [
+                        {
+                            "name": "calendar_" + operation,
+                            "expression": {
+                                "kind": "call",
+                                "operation": operation,
+                                "arguments": [{"kind": "column", "name": "date"}],
+                                "parameters": {},
+                            },
+                        }
+                        for operation in ("month", "day_of_week", "day_of_year")
+                    ],
+                }
+                for feature in ir["temporal"]["features"]:
+                    ir["features"][feature["name"]] = {"included": True, "operations": []}
             else:
                 ir["model"] = {
                     "type": "decision_tree",
@@ -99,8 +162,10 @@ def seed_runtime(row, resolve):
                 if objective == "binary_classification":
                     ir["target"]["positive_class"] = {"value_type": "string", "value": "Yes"}
             for name, feature in ir["features"].items():
-                feature["included"] = name != "outcome"
+                feature["included"] = name not in {"outcome", "demand", "date"}
                 feature["operations"] = (
-                    [{"type": "encode", "method": "one_hot"}] if name == "segment" else []
+                    [{"type": "encode", "method": "one_hot"}]
+                    if name in {"segment", "day_type"}
+                    else []
                 )
             request("PATCH", path + "/pipeline", json={"revision": pipeline["revision"], "ir": ir})
