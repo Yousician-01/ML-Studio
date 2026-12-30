@@ -25,7 +25,9 @@ class Manager:
             self.store.close()
             raise
         self.jobs = set()
-        self.guard = threading.Lock()
+        self.guard = threading.RLock()
+        self.leases = {}
+        self.bindings = {}
         self.stopping = threading.Event()
         self.pool = ThreadPoolExecutor(
             max_workers=settings.capacity + 1, thread_name_prefix="mls-runtime"
@@ -75,9 +77,16 @@ class Manager:
                 raise
 
     def _cleanup(self, sid):
+        # Revocation precedes cleanup. The reaper retries once every in-flight
+        # request has closed its own sockets and returned its lease.
+        with self.guard:
+            if self.leases.get(sid, 0):
+                return
         try:
             self.runtime.stop(self.store.get(sid))
             self.store.terminated(sid)
+            with self.guard:
+                self.bindings.pop(sid, None)
         except Exception as error:
             # Keep status/capacity occupied and retry; never claim deletion when
             # Docker is unavailable. Do not expose Docker stderr or credentials.
@@ -90,9 +99,15 @@ class Manager:
                 cid = self.runtime.start(row)
                 if row["expires"] <= time.time():
                     self.store.stop(sid, "expired")
+                if row.get("public"):
+                    endpoint = self.runtime.resolve({**row, "container_id": cid})
+                    with self.guard:
+                        self.bindings[sid] = endpoint
                 self.store.ready(sid, cid)
             elif action == "check" and row["status"] == "ready":
-                if not self.runtime.verify(row):
+                try:
+                    self.resolve(row)
+                except (OSError, RuntimeError, ValueError):
                     self.store.stop(sid, "runtime_unavailable")
         except Exception as error:
             LOG.warning("Runtime operation failed (%s)", type(error).__name__)
@@ -104,6 +119,39 @@ class Manager:
             finally:
                 with self.guard:
                     self.jobs.discard(sid)
+
+    def live(self, sid):
+        row = self.store.get(sid)
+        return bool(row and row["status"] == "ready" and row["expires"] > time.time())
+
+    def acquire(self, sid):
+        with self.guard:
+            if not self.live(sid):
+                raise RuntimeError("Runtime access revoked")
+            self.leases[sid] = self.leases.get(sid, 0) + 1
+
+    def release(self, sid):
+        with self.guard:
+            count = self.leases.get(sid, 0)
+            if count <= 1:
+                self.leases.pop(sid, None)
+            else:
+                self.leases[sid] = count - 1
+
+    def resolve(self, row):
+        self.acquire(row["id"])
+        try:
+            endpoint = self.runtime.resolve(row)
+            with self.guard:
+                if not self.live(row["id"]):
+                    raise RuntimeError("Runtime access revoked")
+                previous = self.bindings.setdefault(row["id"], endpoint)
+                if previous != endpoint:
+                    self.store.stop(row["id"], "runtime_changed")
+                    raise RuntimeError("Runtime incarnation changed")
+            return endpoint
+        finally:
+            self.release(row["id"])
 
     def stop(self, sid, reason="terminated_by_owner"):
         self.store.stop(sid, reason)

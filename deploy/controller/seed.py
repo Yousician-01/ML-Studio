@@ -24,23 +24,23 @@ def demo_csv(objective):
     return stream.getvalue().encode("utf-8")
 
 
-def seed_runtime(row):
+def seed_runtime(row, resolve):
     """Seed a newly healthy instance; caller removes it if preparation fails.
 
     Destination and content are controller owned. No remote URLs, paths, uploaded
     bytes or proxy environment variables participate in initialization.
     """
-    port = row["port"]
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("Invalid runtime port")
+    endpoint = resolve(row)
     with httpx.Client(
-        base_url=f"http://127.0.0.1:{port}/api/v1",
+        base_url=endpoint.url + "/api/v1",
         trust_env=False,
         follow_redirects=False,
         timeout=20,
     ) as client:
 
         def request(method, path, **kwargs):
+            if resolve(row) != endpoint:
+                raise RuntimeError("Runtime endpoint changed during preparation")
             response = client.request(method, path, **kwargs)
             response.raise_for_status()
             return response.json()

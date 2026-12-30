@@ -97,6 +97,12 @@ Docker rules. Do not replace it with `nft flush ruleset`, UFW-only forwarding
 assumptions or a writable marker file. Restrictive configuration is in the existing
 [public profile](../controller/PUBLIC.md); core app/network behavior is reused.
 
+Public runtime routing uses the verified internal Nginx container endpoint; no
+public runtime host port is published. See [routing fix acceptance and rollback](../controller/ROUTING.md).
+The controller's own loopback listener and HTTPS edge are unchanged. This fix needs
+no application image rebuild, Lambda/security-group/website change or separate
+firewall deployment permission fix.
+
 ## 3. Pass existing public acceptance, then enable
 
 Keep anonymous access off during setup. Use the original private launcher/smoke

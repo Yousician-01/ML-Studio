@@ -290,11 +290,12 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         if row["expires"] <= time.time() and row["status"] != "terminated":
             app.state.manager.stop(row["id"], "expired")
             row = app.state.manager.store.get(row["id"])
-        elif row["status"] == "ready" and not await asyncio.to_thread(
-            app.state.manager.runtime.verify, row
-        ):
-            app.state.manager.stop(row["id"], "runtime_unavailable")
-            row = app.state.manager.store.get(row["id"])
+        elif row["status"] == "ready":
+            try:
+                await asyncio.to_thread(app.state.manager.resolve, row)
+            except (OSError, RuntimeError, ValueError):
+                app.state.manager.stop(row["id"], "runtime_unavailable")
+                row = app.state.manager.store.get(row["id"])
         return description(row)
 
     @app.get("/__controller/session")
@@ -360,10 +361,22 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                 raise HTTPException(
                     429, "Too many concurrent runtime requests.", headers={"Retry-After": "2"}
                 )
-        if not await asyncio.to_thread(app.state.manager.runtime.verify, row):
-            app.state.manager.stop(row["id"], "runtime_unavailable")
-            raise HTTPException(503, "Runtime is unavailable; cleanup is scheduled.")
-        usable(app.state.manager.store.get(row["id"]))
+        manager = app.state.manager
+        # Resolve on a worker thread. Cancellation must not let cleanup remove a
+        # network until a still-running Docker inspection has returned.
+        resolution = asyncio.create_task(asyncio.to_thread(manager.resolve, row))
+        try:
+            endpoint = await asyncio.shield(resolution)
+        except asyncio.CancelledError:
+            # Manager.resolve owns its own lease until its worker really exits.
+            resolution.add_done_callback(
+                lambda task: task.exception() if not task.cancelled() else None
+            )
+            raise
+        except (OSError, RuntimeError, ValueError):
+            manager.stop(row["id"], "runtime_unavailable")
+            raise HTTPException(503, "Runtime is unavailable; cleanup is scheduled.") from None
+        usable(manager.store.get(row["id"]))
         try:
             if int(request.headers.get("content-length", "0")) > settings.max_body_bytes:
                 raise HTTPException(413, "Request body exceeds the runtime limit.")
@@ -378,7 +391,7 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
             and not k.lower().startswith("x-forwarded-")
         }
         headers["host"] = public.netloc
-        target = f"http://127.0.0.1:{row['port']}"
+        target = endpoint.url
         raw = request.scope["raw_path"].decode("ascii")
         query = request.scope["query_string"].decode("ascii")
         url = target + raw + ("?" + query if query else "")
@@ -391,13 +404,25 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                     raise HTTPException(413, "Request body exceeds the runtime limit.")
                 yield chunk
 
+        try:
+            manager.acquire(row["id"])
+        except RuntimeError:
+            raise HTTPException(410, "Session is no longer available.") from None
         counted = bool(row.get("public"))
         if counted:
             if inflight.get(row["id"], 0) >= 4:
+                manager.release(row["id"])
                 raise HTTPException(429, "Too many concurrent runtime requests.")
             inflight[row["id"]] = inflight.get(row["id"], 0) + 1
 
+        released = False
+
         def release():
+            nonlocal released
+            if released:
+                return
+            released = True
+            manager.release(row["id"])
             if counted:
                 remaining = inflight.get(row["id"], 1) - 1
                 if remaining:
@@ -413,27 +438,73 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
             timeout=httpx.Timeout(180, connect=5),
             transport=proxy_transport,
         )
+
+        async def revoked():
+            while manager.live(row["id"]):
+                await asyncio.sleep(0.25)
+
+        watchdog = asyncio.create_task(revoked())
+
+        async def guarded(awaitable):
+            operation = asyncio.ensure_future(awaitable)
+            try:
+                done, _ = await asyncio.wait(
+                    {operation, watchdog}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if watchdog in done:
+                    raise HTTPException(410, "Session access revoked.")
+                return await operation
+            finally:
+                if not operation.done():
+                    operation.cancel()
+                    try:
+                        await operation
+                    except BaseException:
+                        pass
+
+        upstream = None
+        cleanup = None
+
+        async def close_connections():
+            try:
+                if upstream is not None:
+                    await upstream.aclose()
+                await client.aclose()
+                # Only return the network lease after its sockets really close.
+                release()
+            finally:
+                watchdog.cancel()
+
+        async def close():
+            nonlocal cleanup
+            if cleanup is None:
+                cleanup = asyncio.create_task(close_connections())
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await asyncio.shield(cleanup)
+                raise
+
         try:
-            upstream = await client.send(
-                client.build_request(
-                    request.method,
-                    url,
-                    headers=headers,
-                    content=public_body if public_body is not None else body(),
-                ),
-                stream=True,
+            upstream = await guarded(
+                client.send(
+                    client.build_request(
+                        request.method,
+                        url,
+                        headers=headers,
+                        content=public_body if public_body is not None else body(),
+                    ),
+                    stream=True,
+                )
             )
         except HTTPException:
-            release()
-            await client.aclose()
+            await close()
             raise
         except httpx.HTTPError:
-            release()
-            await client.aclose()
+            await close()
             raise HTTPException(502, "Runtime connection failed.") from None
         except BaseException:
-            release()
-            await client.aclose()
+            await close()
             raise
         response_hops = HOP | {
             v.strip().lower() for v in upstream.headers.get("connection", "").split(",")
@@ -452,16 +523,41 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
 
         async def output():
             try:
+                if not manager.live(row["id"]):
+                    return
                 if upstream.is_stream_consumed:
                     yield upstream.content
                 else:
-                    async for chunk in upstream.aiter_raw():
-                        yield chunk
+                    iterator = upstream.aiter_raw().__aiter__()
+                    while True:
+                        try:
+                            yield await guarded(anext(iterator))
+                        except StopAsyncIteration:
+                            break
+                        except HTTPException:
+                            # Headers already sent: close the response, never
+                            # connect again or relay more bytes after revocation.
+                            break
             finally:
-                release()
-                await upstream.aclose()
-                await client.aclose()
+                await close()
 
-        return StreamingResponse(output(), status_code=upstream.status_code, headers=returned)
+        class LeasedResponse(StreamingResponse):
+            async def __call__(self, scope, receive, send):
+                # Also cover disconnect before iteration and a slow browser
+                # blocked in ASGI send: neither may keep a network lease forever.
+                response = asyncio.create_task(super().__call__(scope, receive, send))
+                try:
+                    done, _ = await asyncio.wait(
+                        {response, watchdog}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if response in done:
+                        await response
+                finally:
+                    if not response.done():
+                        response.cancel()
+                    await asyncio.gather(response, return_exceptions=True)
+                    await close()
+
+        return LeasedResponse(output(), status_code=upstream.status_code, headers=returned)
 
     return app

@@ -9,6 +9,10 @@ import signal
 import subprocess
 from pathlib import Path
 
+import httpx
+
+from deploy.controller.endpoint import RuntimeEndpoint
+
 logger = logging.getLogger(__name__)
 
 COMPOSE = Path(__file__).resolve().parents[1] / "container/compose.yaml"
@@ -161,9 +165,24 @@ class ComposeRuntime:
         except (OSError, RuntimeError, ValueError, TypeError):
             return False
 
+    def _check_public_config(self, row):
+        config = json.loads(self.compose(row, "config", "--format", "json"))
+        services = config["services"]
+        if (
+            set(services) != {"backend", "frontend", "web"}
+            or set(config["networks"]) != {"application"}
+            or config["networks"]["application"].get("internal") is not True
+            or any(
+                service.get("ports") or set(service.get("networks", {})) != {"application"}
+                for service in services.values()
+            )
+        ):
+            raise RuntimeError("Public Compose configuration has unexpected exposure")
+
     def start(self, row):
         if row.get("public"):
             self._check_public_host(row)
+            self._check_public_config(row)
         self.compose(
             row,
             "up",
@@ -184,48 +203,52 @@ class ComposeRuntime:
         if row.get("public"):
             from deploy.controller.seed import seed_runtime
 
-            seed_runtime(row)
+            seed_runtime({**row, "container_id": cid}, self.resolve)
         return cid
 
-    def verify(self, row):
+    @staticmethod
+    def _ready(endpoint):
+        try:
+            with httpx.Client(trust_env=False, follow_redirects=False, timeout=3) as client:
+                with client.stream("GET", endpoint.url + "/ready") as response:
+                    if response.status_code != 200:
+                        raise RuntimeError("Runtime readiness probe failed")
+        except httpx.HTTPError:
+            raise RuntimeError("Runtime readiness probe failed") from None
+
+    def resolve(self, row):
+        """Resolve and verify each use. No addresses from HTTP or global caches."""
+        self._project(row)
         cid = row.get("container_id")
         if not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{64}", cid):
-            return False
+            raise RuntimeError("Invalid runtime container identity")
         try:
+            if row.get("public"):
+                endpoint = self.profile.verify(row, self)
+                self._ready(endpoint)
+                return endpoint
             info = json.loads(self._run(["inspect", cid], row))[0]
             labels = info["Config"]["Labels"]
-            bindings = info["NetworkSettings"]["Ports"]["8080/tcp"]
-            if row.get("public"):
-                self.profile.verify(row, self)
+            if not (
+                info["Id"] == cid
+                and info["State"]["Running"] is True
+                and info["State"].get("Health", {}).get("Status") == "healthy"
+                and labels.get("com.docker.compose.project") == row["project"]
+                and labels.get("com.docker.compose.service") == "web"
+                and info["NetworkSettings"]["Ports"]["8080/tcp"]
+                == [{"HostIp": "127.0.0.1", "HostPort": str(row["port"])}]
+            ):
+                raise RuntimeError("Private runtime identity, health or loopback binding mismatch")
+            return RuntimeEndpoint(f"http://127.0.0.1:{row['port']}", cid)
+        except (KeyError, ValueError, IndexError, TypeError, AttributeError):
+            raise RuntimeError("Runtime endpoint verification failed") from None
 
-            state = info["State"]
-            health = state.get("Health") or {}
-
-            checks = {
-                "container_id": info["Id"] == cid,
-                "running": state["Running"] is True,
-                "healthy": health.get("Status") == "healthy",
-                "project_label": labels.get("com.docker.compose.project") == row["project"],
-                "service_label": labels.get("com.docker.compose.service") == "web",
-                "loopback_port_binding": bindings == [
-                    {"HostIp": "127.0.0.1", "HostPort": str(row["port"])}
-                ],
-            }
-
-            failed = [name for name, passed in checks.items() if not passed]
-
-            if failed:
-                logger.warning(
-                    "Runtime verification failed: %s",
-                    ", ".join(failed),
-                )
-            return not failed
-        except (RuntimeError, KeyError, ValueError, IndexError, TypeError, AttributeError) as error:
-            logger.warning(
-                "Runtime verification could not complete: %s: %s",
-                type(error).__name__,
-                str(error)[:1000],
-            )
+    def verify(self, row):
+        try:
+            self.resolve(row)
+            return True
+        except (OSError, RuntimeError, ValueError) as error:
+            logger.warning("Runtime verification could not complete (%s)", type(error).__name__)
             return False
 
     def stop(self, row):

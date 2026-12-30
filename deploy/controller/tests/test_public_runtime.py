@@ -54,22 +54,14 @@ def test_firewall_exact_semantics_and_both_hooks():
 def test_firewall_matches_nft_serialized_set_comparisons():
     expected = firewall_policy("a" * 12)
 
-    actual = {
-        "nftables": [
-            copy.deepcopy(item["add"])
-            for item in expected["nftables"]
-        ]
-    }
+    actual = {"nftables": [copy.deepcopy(item["add"]) for item in expected["nftables"]]}
 
     def serialize_sets(value):
         if isinstance(value, list):
             return [serialize_sets(item) for item in value]
 
         if isinstance(value, dict):
-            result = {
-                key: serialize_sets(item)
-                for key, item in value.items()
-            }
+            result = {key: serialize_sets(item) for key, item in value.items()}
 
             match = result.get("match")
             if (
@@ -87,7 +79,6 @@ def test_firewall_matches_nft_serialized_set_comparisons():
     actual["nftables"] = serialize_sets(actual["nftables"])
 
     assert policy_matches(actual, expected)
-
 
 
 def test_preflight_reads_only_and_fails_closed(monkeypatch):
@@ -171,6 +162,27 @@ def inspection_fixture():
         "Options": {"com.docker.network.bridge.name": env["MLS_PUBLIC_BRIDGE"]},
         "Labels": {"com.docker.compose.project": "owned"},
     }
+    item["container_id"] = "c" * 64
+    network.update(
+        Id="d" * 64,
+        Name="owned_application",
+        Containers={},
+        IPAM={"Config": [{"Subnet": "172.21.0.0/24", "Gateway": "172.21.0.1"}]},
+    )
+    network["Labels"]["com.docker.compose.network"] = "application"
+    for i, (info, char) in enumerate(zip(containers, "abc", strict=True), 2):
+        cid, eid, address = char * 64, str(i) * 64, f"172.21.0.{i}"
+        info.update(
+            Id=cid,
+            RestartCount=0,
+            State={"Running": True, "Health": {"Status": "healthy"}, "StartedAt": "first-boot"},
+        )
+        info["HostConfig"].update(PortBindings={}, PublishAllPorts=False)
+        info["NetworkSettings"]["Ports"] = {"8080/tcp": None}
+        info["NetworkSettings"]["Networks"]["owned_application"].update(
+            IPAddress=address, EndpointID=eid, IPPrefixLen=24
+        )
+        network["Containers"][cid] = {"EndpointID": eid, "IPv4Address": address + "/24"}
     runner = Mock()
     runner.compose.return_value = "\n".join(character * 64 for character in "abc")
     runner._run.side_effect = lambda args, row: json.dumps(

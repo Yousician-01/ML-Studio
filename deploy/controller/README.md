@@ -19,7 +19,9 @@ including your stack on port 8080, are not adopted, stopped or deleted.
 - A private operator token gates session creation. A separate random HttpOnly,
   SameSite=Strict cookie authorizes each visitor's status, termination and product
   traffic. Only the cookie hash is persisted. HTTPS origins produce Secure cookies.
-- Every product request is proxied to the recorded loopback endpoint after checking
+- Private product requests use the recorded loopback endpoint. Public product
+  requests use a freshly verified owned internal web endpoint, without host ports;
+  see [routing safety and acceptance](ROUTING.md). Both routes check
   the exact Docker container ID, project/service labels, health and port binding.
   The existing Nginx /ready healthcheck still establishes both application servers.
 - Controller cookies/Authorization and forwarded headers are stripped before
