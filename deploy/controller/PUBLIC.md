@@ -109,7 +109,12 @@ Provisioning checks Docker capabilities; readiness verifies effective limits,
 workspace mount type/size, network memberships and labels, and the host policy.
 Docker Desktop or a Cloud Shell host without these capabilities must fail closed.
 
-The public Compose overlay removes the ingress network and workspace volume.
+The public Compose overlay removes the ingress network, workspace volume and
+all inherited web host-port publications. Public requests and seeding connect to
+the dynamically inspected, owned web IPv4 endpoint on port 8080 after composite
+readiness; private sessions retain strict loopback publication. See
+[ROUTING.md](ROUTING.md) for ownership, connection leases, IP reuse protection,
+Linux staging acceptance, and rollback. No internal address is a visitor API field.
 Each runtime has one internal bridge, shared only by its frontend/backend/Nginx.
 No external DNS resolver is configured; Docker service DNS still resolves the
 internal services. Internal networks alone are insufficient: containers may
