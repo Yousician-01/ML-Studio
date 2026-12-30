@@ -6,10 +6,10 @@ After=mlstudio-controller.service
 Type=oneshot
 User=root
 Group=root
-WorkingDirectory=/opt/mlstudio
+WorkingDirectory=/opt/mlstudio-trusted
 EnvironmentFile=/etc/mlstudio/controller.env
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/mlstudio-venv/bin/python -m deploy.aws.idle_monitor
+ExecStart=/usr/bin/python3 -I -S /opt/mlstudio-trusted/current/idle.pyz
 TimeoutStartSec=30
 UMask=0077
 NoNewPrivileges=true

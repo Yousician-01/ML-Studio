@@ -24,6 +24,8 @@ https://__PLAYGROUND_DOMAIN__ {
             # Pass the original Host and Origin unchanged. Never grant forwarded
             # client headers authority; controller starts with proxy_headers=False.
             header_up Host {http.request.host}
+            header_up X-MLStudio-Client {http.request.remote.host}
+            header_up X-MLStudio-Proxy-Secret {$MLS_CONTROLLER_PROXY_SECRET}
             header_up -X-Forwarded-For
             header_up -X-Forwarded-Host
             header_up -X-Forwarded-Proto

@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+import ipaddress
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -12,7 +13,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
-from deploy.controller.manager import Manager
+from deploy.controller.manager import Manager, PresenceChecking
 from deploy.controller.state import COOKIE, AdmissionClosed, CapacityFull, RateLimited, Settings
 
 LAUNCHER = """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -75,6 +76,13 @@ PUBLIC_LAUNCHER = (
     )
     .replace("headers:{Authorization:'Bearer '+input.value}", "headers:{}")
     .replace("  input.value = '';", "  if (input) input.value = '';")
+    .replace(
+        " if (session.status !== 'terminated') setTimeout(poll, 1000);",
+        " if (session.status === 'ready') "
+        "await fetch('/__controller/session/heartbeat', {method:'POST'});\n"
+        " if (session.status !== 'terminated') "
+        "setTimeout(poll, session.status === 'ready' ? 30000 : 1000);",
+    )
 )
 
 BODY_TIMEOUT_SECONDS = 10
@@ -150,6 +158,25 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
             )
         elif settings.public:
             peer = request.client.host if request.client else "unknown"
+            administrative = (
+                peer in {"127.0.0.1", "::1"}
+                and request.url.path.startswith("/__controller/infrastructure/")
+                and settings.infrastructure_token
+                and hmac.compare_digest(
+                    request.headers.get("authorization", ""),
+                    "Bearer " + settings.infrastructure_token,
+                )
+            )
+            if settings.proxy_secret and not administrative:
+                supplied = request.headers.get("x-mlstudio-proxy-secret", "")
+                if peer not in {"127.0.0.1", "::1"} or not hmac.compare_digest(
+                    supplied.encode(), settings.proxy_secret.encode()
+                ):
+                    return JSONResponse({"detail": "Trusted proxy required."}, status_code=403)
+                try:
+                    peer = str(ipaddress.ip_address(request.headers.get("x-mlstudio-client", "")))
+                except ValueError:
+                    return JSONResponse({"detail": "Invalid client identity."}, status_code=403)
             key = app.state.manager.store.client_key(peer)
             request.state.client_key = key
             try:
@@ -193,6 +220,24 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
     @app.get("/__controller", response_class=HTMLResponse)
     async def launch_page():
         return launcher
+
+    @app.get("/__controller/presence")
+    async def presence_mode():
+        return {"enabled": settings.public}
+
+    @app.post("/__controller/session/heartbeat", status_code=204)
+    async def heartbeat(request: Request):
+        row = owner(request)
+        gate = app.state.manager.infrastructure
+        if (
+            not settings.public
+            or (gate is not None and gate.draining())
+            or not app.state.manager.store.heartbeat(row["id"])
+        ):
+            raise HTTPException(410, "Session expired. Return to the launcher.")
+        from fastapi import Response
+
+        return Response(status_code=204)
 
     @app.get("/__controller/health")
     async def health():
@@ -293,6 +338,8 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
         elif row["status"] == "ready":
             try:
                 await asyncio.to_thread(app.state.manager.resolve, row)
+            except PresenceChecking:
+                pass
             except (OSError, RuntimeError, ValueError):
                 app.state.manager.stop(row["id"], "runtime_unavailable")
                 row = app.state.manager.store.get(row["id"])
@@ -362,6 +409,9 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                     429, "Too many concurrent runtime requests.", headers={"Retry-After": "2"}
                 )
         manager = app.state.manager
+        with manager.guard:
+            if row["id"] in manager.presence_checking:
+                raise HTTPException(503, "Checking session availability. Retry shortly.")
         # Resolve on a worker thread. Cancellation must not let cleanup remove a
         # network until a still-running Docker inspection has returned.
         resolution = asyncio.create_task(asyncio.to_thread(manager.resolve, row))
@@ -373,6 +423,8 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
                 lambda task: task.exception() if not task.cancelled() else None
             )
             raise
+        except PresenceChecking:
+            raise HTTPException(503, "Checking session availability. Retry shortly.") from None
         except (OSError, RuntimeError, ValueError):
             manager.stop(row["id"], "runtime_unavailable")
             raise HTTPException(503, "Runtime is unavailable; cleanup is scheduled.") from None
@@ -388,7 +440,7 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
             for k, v in request.headers.items()
             if k.lower()
             not in hops | {"host", "cookie", "authorization", "content-length", "forwarded"}
-            and not k.lower().startswith("x-forwarded-")
+            and not k.lower().startswith(("x-forwarded-", "x-mlstudio-"))
         }
         headers["host"] = public.netloc
         target = endpoint.url
@@ -406,6 +458,8 @@ def create_app(settings=None, *, runtime=None, proxy_transport=None):
 
         try:
             manager.acquire(row["id"])
+        except PresenceChecking:
+            raise HTTPException(503, "Checking session availability. Retry shortly.") from None
         except RuntimeError:
             raise HTTPException(410, "Session is no longer available.") from None
         counted = bool(row.get("public"))

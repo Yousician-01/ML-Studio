@@ -284,3 +284,9 @@ passed**, Ruff lint/format, both Bash syntax checks and whitespace checks passed
 AWS EC2/Lambda/HTTPS calls and poweroff are mocked in automated tests; no actual
 provisioning, host installation or shutdown was performed. The existing upstream
 Starlette TestClient deprecation warning remains.
+
+Privileged firewall and idle services now use protected versioned artifacts.
+See [trusted installation, recovery migration and rollback](TRUSTED.md) before
+upgrading an existing recovered host. The deployment checkout may stay owned by
+ubuntu. Session recycling settings and the two independent secrets are described
+in [the recycling handoff](../controller/RECYCLING.md).

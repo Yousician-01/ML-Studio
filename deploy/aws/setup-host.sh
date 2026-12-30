@@ -66,11 +66,8 @@ fi
 # Keep the persistent registry in place while assigning a distinct service home.
 usermod --home /var/lib/mlstudio mlstudio
 usermod --append --groups docker mlstudio
-# The code/venv must not be writable by the service: the firewall unit runs code as root.
-chown -R root:root "$project"
-# Production checkout contains code only; keep secrets in /etc/mlstudio.
-chmod -R a+rX,go-w "$project"
-chmod 0755 "$project/deploy/aws/install-firewall.sh"
+# Privileged services execute only the protected release installed below.
+# Leave the application checkout owned by the deployment administrator.
 [[ ! -L /var/lib/mlstudio && ! -L /var/lib/mlstudio-controller ]] || fail 'Service home/state must not be symlinks.'
 install -d -o mlstudio -g mlstudio -m 0700 /var/lib/mlstudio /var/lib/mlstudio-controller
 install -d -o root -g root -m 0700 /etc/mlstudio
@@ -139,7 +136,7 @@ PY
 printf 'mlstudio ALL=(root) NOPASSWD: /usr/sbin/nft -j list table inet %s\n' "$owner" > /etc/sudoers.d/mlstudio-firewall
 chmod 0440 /etc/sudoers.d/mlstudio-firewall
 visudo -cf /etc/sudoers.d/mlstudio-firewall
-for unit in mlstudio-controller.service mlstudio-firewall.service mlstudio-idle.service mlstudio-idle.timer; do
+for unit in mlstudio-controller.service mlstudio-idle.timer; do
     install -o root -g root -m 0644 "$project/deploy/aws/$unit" "/etc/systemd/system/$unit"
 done
 # Preserve existing Caddy edits on rerun; the operator controls the public body cap.
@@ -153,6 +150,7 @@ if [[ ! -e /etc/mlstudio/caddy-installed ]]; then
     touch /etc/mlstudio/caddy-installed
 fi
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+/usr/bin/python3 -I -S "$project/deploy/aws/install_trusted.py" --source "$project"
 systemctl daemon-reload
 systemctl enable mlstudio-firewall.service mlstudio-controller.service mlstudio-idle.timer caddy.service
 systemctl restart mlstudio-firewall.service

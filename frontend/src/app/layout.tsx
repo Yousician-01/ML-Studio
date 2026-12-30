@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { PlaygroundPresence } from "@/components/playground-presence";
 
 export const metadata: Metadata = {
   title: "ML Studio",
@@ -12,6 +13,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
+        <PlaygroundPresence />
         {children}
       </body>
     </html>
