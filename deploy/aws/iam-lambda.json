@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartOnlyConfiguredInstance",
+      "Effect": "Allow",
+      "Action": "ec2:StartInstances",
+      "Resource": "arn:aws:ec2:REGION:ACCOUNT_ID:instance/INSTANCE_ID",
+      "Condition": {"StringEquals": {"ec2:Region": "REGION"}}
+    },
+    {
+      "Sid": "DescribeInConfiguredRegion",
+      "Effect": "Allow",
+      "Action": "ec2:DescribeInstances",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"ec2:Region": "REGION"}}
+    }
+  ]
+}

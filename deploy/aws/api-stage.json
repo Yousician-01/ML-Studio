@@ -1,0 +1,8 @@
+{
+  "StageName": "$default",
+  "AutoDeploy": true,
+  "DefaultRouteSettings": {
+    "ThrottlingBurstLimit": 4,
+    "ThrottlingRateLimit": 2
+  }
+}
