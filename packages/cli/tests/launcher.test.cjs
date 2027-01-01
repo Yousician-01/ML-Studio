@@ -31,7 +31,7 @@ test("platform matrix exactly matches the existing runtime builder", () => {
 test("passes the actual Node executable, pinned version/trust and literal arguments", t => {
   const f = fixture(t), args = ["start", "--home", path.join(os.tmpdir(), "workspace ; $ special"), "--offline"];
   const plan = prepare(args, f.options);
-  assert.deepEqual(plan.args, ["--managed", "0.6.0", "--trust-file", path.join(f.root, "trust.json"), "--node", f.options.execPath, ...args]);
+  assert.deepEqual(plan.args, ["--managed", "0.6.0", "--trust-file", fs.realpathSync(path.join(f.root, "trust.json")), "--node", f.options.execPath, ...args]);
 });
 test("missing artifacts, unsupported Node, tampering and path escape fail closed", t => {
   const f = fixture(t);
@@ -107,4 +107,20 @@ test("confirmed npm metadata prepares public access while publication stays bloc
   assert.equal(pkg.private,true);
   assert.deepEqual(pkg.os,["win32"]);
   assert.deepEqual(pkg.cpu,["x64"]);
+});
+
+test("package-root symlink aliases resolve trust canonically without rewriting user arguments", t => {
+  const f = fixture(t), links = fixture(t), alias = path.join(links.root, "package alias");
+  fs.symlinkSync(f.root, alias, process.platform === "win32" ? "junction" : "dir");
+  const args = ["start", "--home", path.join(os.tmpdir(), "workspace ; $ literal")];
+  const plan = prepare(args, {...f.options, root:alias});
+  assert.equal(plan.args[3], fs.realpathSync(path.join(f.root,"trust.json")));
+  assert.deepEqual(plan.args.slice(6), args);
+});
+test("a package-local symlink cannot redirect a matching binary outside the package", t => {
+  const f = fixture(t), outside = fixture(t), link = path.join(f.root,"escape");
+  fs.symlinkSync(outside.root, link, process.platform === "win32" ? "junction" : "dir");
+  f.catalog.targets["windows-x64"].cli.path = "escape/mls.exe";
+  f.write();
+  assert.throws(() => prepare(["start"], f.options), /escapes the package/);
 });
