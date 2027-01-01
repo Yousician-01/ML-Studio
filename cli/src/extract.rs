@@ -847,7 +847,9 @@ mod tests {
     fn temp() -> PathBuf {
         let p = std::env::temp_dir().join(format!("mls-extract-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&p).unwrap();
-        p
+        // macOS exposes its temporary directory through /var -> /private/var.
+        // Production resolves owned roots before extraction; fixtures must too.
+        p.canonicalize().unwrap()
     }
     fn zip(path: &Path, entries: &[(&str, &[u8])]) {
         let mut z = zip::ZipWriter::new(fs::File::create(path).unwrap());

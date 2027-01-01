@@ -31,6 +31,12 @@ containment/device/special-member/data-filter checks are unchanged. Two tests co
 these host-specific acceptance/rejection paths. Native Linux extraction/runtime
 acceptance remains required; Windows mock-policy checks do not certify it.
 
+Native PR run 53199532689 then exposed four macOS extraction failures: the
+fixture returned an uncanonicalized /var temporary root, while extraction rejects
+symlinked ancestors. The fixture now canonicalizes its newly created owned root,
+matching production resolved_location behavior. Extraction protections and the
+explicit symlink-parent rejection regression remain unchanged.
+
 ## Inventory and entry points
 
 Counts below are static test definitions (AST for Python, top-level test() for
