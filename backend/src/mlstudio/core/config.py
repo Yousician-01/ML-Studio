@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     home: Path = Field(default_factory=lambda: user_data_path("ML Studio", appauthor=False))
     database_url: str | None = None
+    resource_root: Path | None = None
     max_csv_upload_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
     run_timeout_seconds: float = Field(default=1800, gt=0)
     run_log_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
@@ -40,6 +41,13 @@ class Settings(BaseSettings):
         return value  # Do not resolve venv symlinks to a different interpreter.
 
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+    @field_validator("resource_root")
+    @classmethod
+    def absolute_resource_root(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("Migration resource root must be an absolute path")
+        return value.resolve() if value is not None else None
 
     @field_validator("home")
     @classmethod

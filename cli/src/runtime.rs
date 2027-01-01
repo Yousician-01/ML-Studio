@@ -25,16 +25,27 @@ pub struct Session {
     pub phase: String,
     pub api_prefix: String,
     pub started_at: u64,
+    #[serde(default = "source_backend_port")]
+    pub backend_port: u16,
+    #[serde(default = "source_frontend_port")]
+    pub frontend_port: u16,
+}
+
+fn source_backend_port() -> u16 {
+    8000
+}
+fn source_frontend_port() -> u16 {
+    3000
 }
 
 pub fn ports_free() -> Result<()> {
+    ports_free_for((8000, 3000))
+}
+
+pub fn ports_free_for((backend, frontend): (u16, u16)) -> Result<()> {
     // Keep both probes open until checked; startup still handles a later bind race.
-    let _backend = TcpListener::bind(("127.0.0.1", 8000)).context(
-        "Port 8000 is occupied. Stop the conflicting server; mls never kills unrelated processes",
-    )?;
-    let _frontend = TcpListener::bind(("127.0.0.1", 3000)).context(
-        "Port 3000 is occupied. Stop the conflicting server; mls never kills unrelated processes",
-    )?;
+    let _backend = TcpListener::bind(("127.0.0.1", backend)).with_context(|| format!("Port {backend} is occupied. Stop the conflicting server; mls never kills unrelated processes"))?;
+    let _frontend = TcpListener::bind(("127.0.0.1", frontend)).with_context(|| format!("Port {frontend} is occupied. Stop the conflicting server; mls never kills unrelated processes"))?;
     Ok(())
 }
 
@@ -110,7 +121,8 @@ pub fn start(context: &Context) -> Result<()> {
     println!("Checking installed application and database...");
     let installed = install::verify(context)?;
     let _workspace = config::lock(&installed.settings.home.join(".mls-runtime.lock"))?;
-    ports_free()?;
+    let (backend_port, frontend_port) = context.ports();
+    ports_free_for((backend_port, frontend_port))?;
     let mut session = Session {
         nonce: uuid::Uuid::new_v4().to_string(),
         supervisor: Identity::current()?,
@@ -119,6 +131,8 @@ pub fn start(context: &Context) -> Result<()> {
         phase: "Starting".into(),
         api_prefix: installed.settings.api_prefix.clone(),
         started_at: config::now(),
+        backend_port,
+        frontend_port,
     };
     config::write_json(&context.state.join("session.json"), &session)?;
     let mut components: Vec<Managed> = Vec::new();
@@ -134,7 +148,10 @@ pub fn start(context: &Context) -> Result<()> {
             let mut command = match component {
                 logs::Component::Backend => {
                     let mut command = Command::new(&installed.python);
-                    command.current_dir(context.repo.join("backend")).args([
+                    if context.packaged_mode {
+                        command.arg("-I");
+                    }
+                    command.current_dir(context.backend_cwd()).args([
                         "-B",
                         "-X",
                         "utf8",
@@ -145,7 +162,7 @@ pub fn start(context: &Context) -> Result<()> {
                         "--host",
                         "127.0.0.1",
                         "--port",
-                        "8000",
+                        &backend_port.to_string(),
                         "--timeout-graceful-shutdown",
                         "12",
                     ]);
@@ -155,18 +172,53 @@ pub fn start(context: &Context) -> Result<()> {
                 logs::Component::Frontend => {
                     let mut command = Command::new(&installed.node);
                     #[cfg(windows)]
-                    command.args(["--require", "../cli/node-signals.cjs"]);
+                    {
+                        command.arg("--require");
+                        if let Some(package) = &context.packaged {
+                            let mut relative = std::path::PathBuf::from(".");
+                            for _ in package
+                                .frontend_root
+                                .strip_prefix(&package.root)?
+                                .components()
+                            {
+                                relative.push("..");
+                            }
+                            relative.push(package.node_signals.strip_prefix(&package.root)?);
+                            command.arg(relative);
+                        } else {
+                            command.arg("../cli/node-signals.cjs");
+                        }
+                    }
+                    command.current_dir(context.frontend_root());
+                    if let Some(package) = &context.packaged {
+                        command
+                            .arg(
+                                package
+                                    .frontend_entry
+                                    .file_name()
+                                    .context("Missing standalone entry filename")?,
+                            )
+                            .env("HOSTNAME", "127.0.0.1")
+                            .env("PORT", frontend_port.to_string());
+                    } else {
+                        command
+                            // Fixed relative argv avoids Node's Windows verbatim-path
+                            // limitation; explicit cwd handles spaces and Unicode.
+                            .arg("node_modules/next/dist/bin/next")
+                            .args(["start", "--hostname", "127.0.0.1", "--port", "3000"]);
+                    }
                     command
-                        .current_dir(context.repo.join("frontend"))
-                        // Fixed relative argv avoids Node's Windows verbatim-path
-                        // limitation; explicit cwd handles spaces and Unicode.
-                        .arg("node_modules/next/dist/bin/next")
-                        .args(["start", "--hostname", "127.0.0.1", "--port", "3000"])
                         .env("NODE_ENV", "production")
                         .env("NEXT_TELEMETRY_DISABLED", "1");
                     command
                 }
             };
+            if installed.managed_release.is_some() {
+                command
+                    .env_remove("NODE_OPTIONS")
+                    .env_remove("NODE_PATH")
+                    .env("GIT_PYTHON_REFRESH", "quiet");
+            }
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = Managed::spawn(&mut command)
                 .with_context(|| format!("Cannot start {name}; use mls logs --component {name}"))?;
@@ -208,10 +260,12 @@ pub fn start(context: &Context) -> Result<()> {
                     "Startup cancelled"
                 );
                 let ready = match component {
-                    logs::Component::Backend => {
-                        healthy(8000, &format!("{}/health", session.api_prefix), true)
-                    }
-                    logs::Component::Frontend => healthy(3000, "/", false),
+                    logs::Component::Backend => healthy(
+                        backend_port,
+                        &format!("{}/health", session.api_prefix),
+                        true,
+                    ),
+                    logs::Component::Frontend => healthy(frontend_port, "/", false),
                 };
                 if ready {
                     // Next changes argv via process.title on Unix. Refresh through
@@ -239,7 +293,7 @@ pub fn start(context: &Context) -> Result<()> {
         session.phase = "Running".into();
         config::write_json(&context.state.join("session.json"), &session)?;
         println!(
-            "\nML Studio is available at http://127.0.0.1:3000\nWorkspace: {}\nPress Ctrl+C to stop both servers (or mls abort from another terminal).",
+            "\nML Studio is available at http://127.0.0.1:{frontend_port}\nWorkspace: {}\nPress Ctrl+C to stop both servers (or mls abort from another terminal).",
             installed.settings.home.display()
         );
         loop {
@@ -340,8 +394,13 @@ pub fn status(context: &Context) -> Result<()> {
     let owner = session.supervisor.alive();
     let backend = session.backend.as_ref().is_some_and(Identity::alive);
     let frontend = session.frontend.as_ref().is_some_and(Identity::alive);
-    let backend_health = backend && healthy(8000, &format!("{}/health", session.api_prefix), true);
-    let frontend_health = frontend && healthy(3000, "/", false);
+    let backend_health = backend
+        && healthy(
+            session.backend_port,
+            &format!("{}/health", session.api_prefix),
+            true,
+        );
+    let frontend_health = frontend && healthy(session.frontend_port, "/", false);
     let state = if !owner {
         "stale session"
     } else if session.phase == "Starting" {
@@ -355,7 +414,10 @@ pub fn status(context: &Context) -> Result<()> {
         "Session: {state}\nBackend: owned_alive={backend}, healthy={backend_health}\nFrontend: owned_alive={frontend}, healthy={frontend_health}"
     );
     if owner && frontend && frontend_health {
-        println!("Application URL: http://127.0.0.1:3000");
+        println!(
+            "Application URL: http://127.0.0.1:{}",
+            session.frontend_port
+        );
     }
     Ok(())
 }

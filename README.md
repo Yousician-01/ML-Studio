@@ -18,6 +18,8 @@ Configure an experiment visually, inspect its Python, execute that exact source 
 
 ## Quick start
 
+The confirmed npm package **@ml-studio/cli** is in [release preparation](docs/npm-release.md), not published yet. Its initial Windows x64 candidate requires Node **24.13.0**. The source installation below remains available with its existing prerequisites.
+
 Source installation requires Git, Python >=3.12, Node.js >=22.13.0 with npm, and Rust/Cargo for CLI bootstrap. Keep the checkout after installation.
 
 ```powershell

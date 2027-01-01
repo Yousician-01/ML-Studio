@@ -5,27 +5,57 @@ No API, execution, persistence-model, or ML behavior is implemented here.
 
 import fnmatch
 import json
+import os
+import platform
 import shutil
 import sqlite3
 import sys
 from contextlib import closing
+from importlib import metadata
 from pathlib import Path
 from uuid import uuid4
 
+import mlstudio
 from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from mlstudio.core.config import Settings
+from mlstudio.db.resources import alembic_config
+from mlstudio.db.revision import required_heads
 
 
 class BridgeError(Exception):
     """Only fixed CLI-authored messages may cross the diagnostics boundary."""
 
 
+def dependencies_ready(installed):
+    """Read-only consistency check of backend runtime requirements, never provisioning."""
+    from packaging.requirements import Requirement
+
+    pending = [(installed, frozenset())]
+    visited = set()
+    while pending:
+        current, extras = pending.pop()
+        for declaration in current.requires or ():
+            requirement = Requirement(declaration)
+            if requirement.marker and not any(
+                requirement.marker.evaluate({"extra": extra}) for extra in extras or {""}
+            ):
+                continue
+            try:
+                dependency = metadata.distribution(requirement.name)
+            except metadata.PackageNotFoundError:
+                return False
+            if not requirement.specifier.contains(dependency.version, prereleases=True):
+                return False
+            key = (requirement.name.lower().replace("_", "-"), frozenset(requirement.extras))
+            if key not in visited:
+                visited.add(key)
+                pending.append((dependency, key[1]))
+    return True
+
+
 def configuration():
     settings = Settings()
-    config = Config(str(Path(__file__).resolve().parents[1] / "backend/alembic.ini"))
-    config.attributes["settings"] = settings
+    config = alembic_config(settings)
     return settings, config
 
 
@@ -41,7 +71,7 @@ def schema_state(settings, config):
                 current = tuple(
                     row[0] for row in connection.execute("SELECT version_num FROM alembic_version")
                 )
-    heads = tuple(ScriptDirectory.from_config(config).get_heads())
+    heads = required_heads(settings)
     return {"current": current, "required": heads, "ready": set(current) == set(heads)}
 
 
@@ -131,11 +161,27 @@ def backup_sqlite(source, destination):
 
 
 def main():
-    settings, config = configuration()
     action = sys.argv[1]
+    if action == "runtime":
+        installed = metadata.distribution("mlstudio")
+        direct_url = json.loads(installed.read_text("direct_url.json") or "{}")
+        print(
+            json.dumps(
+                {
+                    "python_version": platform.python_version(),
+                    "backend_version": installed.version,
+                    "editable": direct_url.get("dir_info", {}).get("editable", False) is True,
+                    "module_location": str(Path(mlstudio.__file__).resolve()),
+                    "dependencies_ready": dependencies_ready(installed),
+                }
+            )
+        )
+        return
+    settings, config = configuration()
     if action == "settings":
-        if "http://127.0.0.1:3000" not in settings.cors_origins:
-            raise BridgeError("MLSTUDIO_CORS_ORIGINS must include http://127.0.0.1:3000")
+        origin = os.environ.get("MLSTUDIO_CLI_FRONTEND_ORIGIN", "http://127.0.0.1:3000")
+        if origin not in settings.cors_origins:
+            raise BridgeError("MLSTUDIO_CORS_ORIGINS must include the CLI frontend origin")
         result = {
             "home": str(settings.home),
             "database": str(settings.resolved_database_url.database),

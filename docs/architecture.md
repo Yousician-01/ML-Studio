@@ -323,3 +323,37 @@ in the existing trusted model.joblib as
 protocol, prediction API or migration is required. Old frozen source/models remain
 readable with their original behavior. These guards do not constrain arbitrary
 manual Python or claim domain-level leakage detection.
+
+## Prepared packaged applications (v0.6 Commit 02)
+
+The CLI has explicit source-checkout and prepared packaged-root modes. Both feed
+the same Rust supervisor; FastAPI and Next remain independent servers. A strict
+schema-1 manifest declares contained assets, runtime versions and compiled API/port
+contract. Packaged registration validates existing prerequisites and runs the
+existing backup/migration flow, without pip/npm/build or provisioning. Stable
+`packaged-v1` state and workspace/database live outside disposable payloads.
+
+`mlstudio.db.resources` is the single Alembic resource resolver for revision checks
+and CLI migrations: explicit absolute resource root, bundled wheel resources, or
+verified development checkout. Wheels contain the real migration assets. See the
+[contract and reproduction guide](distribution-runtime.md). ADR 0002 remains
+Proposed pending reproducible artifacts, authenticated provisioning and native
+platform acceptance. No application APIs, ML execution semantics or data schema
+are changed by this runtime boundary.
+
+## Reproducible application artifacts (v0.6 Commit03)
+
+Build-only Python tools assemble native CLI/application/wheelhouse archives from
+approved target locks and prebuilt sources. A release manifest binds hashes, sizes,
+source identity, independent component versions and a copy of the existing runtime
+manifest. A native acceptance runner unpacks a pinned managed CPython archive and
+creates a final-path environment outside the checkout, installs offline, and reuses
+the real CLI packaged smoke. No application server or execution protocol changes.
+See [artifact architecture and reproduction](runtime-artifacts.md).
+
+## Verified managed provisioning (v0.6 Commit04)
+
+Rust acquisition/trust/archive modules prepare final-path Python environments and
+reuse the existing packaged registration/supervisor. The optional managed binding
+in packaged-v1 installation.json is the active selection; no competing installer
+identity or application server is introduced. See [trust/cache/recovery architecture](runtime-provisioning.md).

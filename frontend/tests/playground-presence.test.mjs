@@ -4,7 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-function mount(enabled, status = 204) {
+function mount(enabled, status = 204, capabilityStatus = 200) {
   let effect;
   let expired = false;
   let tick;
@@ -21,7 +21,7 @@ function mount(enabled, status = 204) {
     } : { jsx: () => null, jsxs: () => null },
     fetch: async (url, options) => {
       calls.push([url, options]);
-      return url.endsWith("/presence") ? { ok: true, json: async () => ({ enabled }) } : { status };
+      return url.endsWith("/presence") ? { ok: capabilityStatus === 200, status: capabilityStatus, json: async () => ({ enabled }) } : { status };
     },
     window: { setInterval: fn => { tick = fn; return 1; }, clearInterval: () => { tick = null; },
       addEventListener: (name, fn) => events.set(name, fn), removeEventListener: name => events.delete(name) },
@@ -58,4 +58,19 @@ test("public heartbeat repeats across timer and focus without tab-close terminat
   assert.ok(mounted.calls.slice(1).every(([, options]) => options.method === "POST"));
   mounted.cleanup(); mounted.tick(); await settle();
   assert.equal(mounted.calls.length, 4);
+});
+
+
+test("source-free local 404 capability stops probes across timer, focus and reconnect", async () => {
+  const mounted = mount(false, 204, 404);
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    mounted.tick();
+    mounted.events.get("focus")();
+    mounted.events.get("online")();
+    await settle();
+  }
+  assert.equal(mounted.calls.length, 1);
+  assert.equal(mounted.expired(), false);
+  mounted.cleanup();
 });

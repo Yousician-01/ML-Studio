@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "application_version": "0.6.0",
+  "python_version": "3.14.2",
+  "python_abi": "cp314",
+  "node_version": "24.13.0",
+  "rust_version": "1.99.1",
+  "backend_port": 18000,
+  "frontend_port": 13000,
+  "targets": {
+    "windows-x64": {
+      "os": "windows",
+      "arch": "x86_64",
+      "rust_target": "x86_64-pc-windows-msvc",
+      "uv_platform": "x86_64-pc-windows-msvc",
+      "python": {
+        "version": "3.14.2",
+        "abi": "cp314",
+        "gil_enabled": true,
+        "distribution": "astral-sh/python-build-standalone",
+        "release": "20251217",
+        "filename": "cpython-3.14.2+20251217-x86_64-pc-windows-msvc-install_only.tar.gz",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20251217/cpython-3.14.2%2B20251217-x86_64-pc-windows-msvc-install_only.tar.gz",
+        "sha256": "544d24ba19fff2b8d3dc968ed02487f226ef1898605774232f75004a6976b9d1",
+        "bytes": 48916660,
+        "archive_format": "tar.gz",
+        "metadata_source": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/271247500",
+        "executable": "python/python.exe",
+        "license_references": [
+          "https://github.com/astral-sh/python-build-standalone/blob/20251217/docs/distributions.rst",
+          "https://docs.python.org/3.14/license.html"
+        ],
+        "license_obligations": "Preserve Python and bundled third-party license notices from the archive; review all bundled component licenses before redistribution.",
+        "compatibility": "Standard GIL build; native execution remains unverified until target smoke passes."
+      },
+      "baseline": "Windows 11 x64 (local); Windows CI pending"
+    },
+    "linux-x64": {
+      "os": "linux",
+      "arch": "x86_64",
+      "rust_target": "x86_64-unknown-linux-gnu",
+      "uv_platform": "x86_64-manylinux_2_28",
+      "python": {
+        "version": "3.14.2",
+        "abi": "cp314",
+        "gil_enabled": true,
+        "distribution": "astral-sh/python-build-standalone",
+        "release": "20251217",
+        "filename": "cpython-3.14.2+20251217-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20251217/cpython-3.14.2%2B20251217-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "sha256": "5770ce51ee3010cc93951c4f78a84a6d284a129484d040ac23cb762f4005da44",
+        "bytes": 125033185,
+        "archive_format": "tar.gz",
+        "metadata_source": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/271247500",
+        "executable": "python/bin/python3.14",
+        "license_references": [
+          "https://github.com/astral-sh/python-build-standalone/blob/20251217/docs/distributions.rst",
+          "https://docs.python.org/3.14/license.html"
+        ],
+        "license_obligations": "Preserve Python and bundled third-party license notices from the archive; review all bundled component licenses before redistribution.",
+        "compatibility": "Standard GIL build; native execution remains unverified until target smoke passes."
+      },
+      "baseline": "Ubuntu 24.04 x86_64 GNU; complete ELF/glibc floor not certified"
+    },
+    "macos-arm64": {
+      "os": "macos",
+      "arch": "aarch64",
+      "rust_target": "aarch64-apple-darwin",
+      "uv_platform": "aarch64-apple-darwin",
+      "python": {
+        "version": "3.14.2",
+        "abi": "cp314",
+        "gil_enabled": true,
+        "distribution": "astral-sh/python-build-standalone",
+        "release": "20251217",
+        "filename": "cpython-3.14.2+20251217-aarch64-apple-darwin-install_only.tar.gz",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20251217/cpython-3.14.2%2B20251217-aarch64-apple-darwin-install_only.tar.gz",
+        "sha256": "a603229a773a65a049492bb3a6e037c8e68e45624d937454cd90971d9f9fc96a",
+        "bytes": 17570114,
+        "archive_format": "tar.gz",
+        "metadata_source": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/271247500",
+        "executable": "python/bin/python3.14",
+        "license_references": [
+          "https://github.com/astral-sh/python-build-standalone/blob/20251217/docs/distributions.rst",
+          "https://docs.python.org/3.14/license.html"
+        ],
+        "license_obligations": "Preserve Python and bundled third-party license notices from the archive; review all bundled component licenses before redistribution.",
+        "compatibility": "Standard GIL build; native execution remains unverified until target smoke passes."
+      },
+      "baseline": "macOS 15 ARM64 native CI baseline; older OS unverified"
+    },
+    "macos-x64": {
+      "os": "macos",
+      "arch": "x86_64",
+      "rust_target": "x86_64-apple-darwin",
+      "uv_platform": "x86_64-apple-darwin",
+      "python": {
+        "version": "3.14.2",
+        "abi": "cp314",
+        "gil_enabled": true,
+        "distribution": "astral-sh/python-build-standalone",
+        "release": "20251217",
+        "filename": "cpython-3.14.2+20251217-x86_64-apple-darwin-install_only.tar.gz",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20251217/cpython-3.14.2%2B20251217-x86_64-apple-darwin-install_only.tar.gz",
+        "sha256": "03c7fb7f4e7ea48d4bd5b1b9ffea87480f7013fafd20ba010b1d953e23d52fcc",
+        "bytes": 17572279,
+        "archive_format": "tar.gz",
+        "metadata_source": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/271247500",
+        "executable": "python/bin/python3.14",
+        "license_references": [
+          "https://github.com/astral-sh/python-build-standalone/blob/20251217/docs/distributions.rst",
+          "https://docs.python.org/3.14/license.html"
+        ],
+        "license_obligations": "Preserve Python and bundled third-party license notices from the archive; review all bundled component licenses before redistribution.",
+        "compatibility": "Standard GIL build; native execution remains unverified until target smoke passes."
+      },
+      "baseline": "macOS 15 Intel native CI baseline; older OS unverified"
+    }
+  }
+}

@@ -1375,3 +1375,48 @@ parameters, stage ordering, null policies and supported chains. Omitted extensio
 preserve historical serialization/source goldens. The resolved `schema_contract`
 belongs to the execution plan, not a second editable IR; exact fitted schema lives
 in the complete model artifact. No frozen specification has been rewritten.
+
+## v0.6 prepared-runtime development
+
+[Packaged runtime contract](distribution-runtime.md) documents `--runtime-root`,
+manifest schema 1, prepared-only registration, resource resolution, stable state
+and the source-free smoke. Source `mls install/start` remains unchanged.
+
+Focused checks (from repository root):
+
+```powershell
+cargo fmt --manifest-path cli/Cargo.toml --all -- --check
+cargo test --manifest-path cli/Cargo.toml --locked
+cargo clippy --manifest-path cli/Cargo.toml --locked --all-targets -- -D warnings
+backend/.venv/Scripts/python.exe -m pytest backend/tests/test_resources.py backend/tests/test_task_migration.py backend/tests/test_projects_datasets.py backend/tests/test_semantics_visual_eda.py -q
+git diff --check
+```
+
+Run Ruff from `backend` (the same working directory used by CI):
+
+```powershell
+.venv/Scripts/python.exe -m ruff check src/mlstudio/core/config.py src/mlstudio/db tests/test_resources.py tests/test_semantics_visual_eda.py ../cli/bridge.py ../cli/packaged_smoke.py
+.venv/Scripts/python.exe -m ruff format --check src/mlstudio/core/config.py src/mlstudio/db tests/test_resources.py tests/test_semantics_visual_eda.py ../cli/bridge.py ../cli/packaged_smoke.py
+```
+
+Build the wheel with `python -m pip wheel --no-deps --wheel-dir <output> ./backend`
+and inspect its `mlstudio/_resources/alembic.ini` and migration scripts before
+installing into a designated non-editable prepared environment. Do not repurpose
+the development venv or move an ordinary installed venv. No runtime downloader or
+public npm onboarding is implemented in this milestone.
+
+## Native artifact candidates (v0.6 Commit03)
+
+[Artifact build guide](runtime-artifacts.md) documents exact pinned tools, approved
+platform locks, build/verify/native-smoke commands and ignored output layout. Source
+workflows are unchanged; standalone is opt-in at build time. Read the
+[security/licensing review](development/v0.6-artifact-security.md) before distributing
+candidates. No npm publication, production downloader or release creation is added.
+
+## Managed provisioner development
+
+[Provisioning guide](runtime-provisioning.md) documents independent digest anchors,
+local/offline modes, final-path environments, OS locks, recovery and migration
+boundaries. Run Cargo fmt/test/Clippy and cli/managed_smoke.py against real artifact
+candidates. The harness uses disposable workspaces/state and removes developer tools
+from the production process PATH. Test-only faults are development-mode gated.

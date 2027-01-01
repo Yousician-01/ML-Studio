@@ -31,7 +31,7 @@ def get_session(request: Request) -> Iterator[Session]:
     with request.app.state.session_factory() as session:
         # Check once per application lifetime; a behind database is rechecked on retry.
         if not getattr(request.app.state, "schema_checked", False):
-            message = migration_message(session.connection())
+            message = migration_message(session.connection(), request.app.state.settings)
             if message:
                 raise DomainError(message, 503)
             request.app.state.schema_checked = True
