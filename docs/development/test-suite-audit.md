@@ -35,7 +35,10 @@ Native PR run 53199532689 then exposed four macOS extraction failures: the
 fixture returned an uncanonicalized /var temporary root, while extraction rejects
 symlinked ancestors. The fixture now canonicalizes its newly created owned root,
 matching production resolved_location behavior. Extraction protections and the
-explicit symlink-parent rejection regression remain unchanged.
+explicit symlink-parent rejection regression remain unchanged. The subsequent
+macOS artifact-contract step exposed the same lexical /var assumption in the
+Python archive fixture; its owned temporary root is now resolved as well. No
+production extractor is relaxed.
 
 ## Inventory and entry points
 

@@ -23,7 +23,7 @@ class ArtifactTests(unittest.TestCase):
         spec.loader.exec_module(self.a)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve()
 
     def fixture(self):
         root = self.base / "input"
