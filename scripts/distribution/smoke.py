@@ -110,6 +110,8 @@ def smoke(manifest_path, keep=False):
     harness = None
     report = {
         "target": release["target"],
+        "source_revision": release["source_revision"],
+        "source_sha256": release["source_sha256"],
         "application_version": release["application_version"],
         "release_sha256": artifacts.sha256(manifest_path),
         "evidence_directory": str(directory),

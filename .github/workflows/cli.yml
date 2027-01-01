@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'cli/**'
+      - 'packages/cli/**'
       - 'scripts/bootstrap-cli.*'
       - 'frontend/**'
       - 'LICENSE'
@@ -60,6 +61,9 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24.13.0'
+      - name: Npm launcher unit tests
+        working-directory: .
+        run: node --test packages/cli/tests/*.test.cjs
       - name: Set up pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.99.1 fmt --check
@@ -107,7 +111,15 @@ jobs:
         working-directory: .
         env:
           EXECUTABLE: ${{ matrix.executable }}
-        run: python cli/managed_smoke.py --binary "cli/target/release/$EXECUTABLE" --artifacts cli/target/distribution/candidate --report cli/target/distribution/managed-acceptance.json
+        run: python cli/managed_smoke.py --binary "cli/target/release/$EXECUTABLE" --artifacts cli/target/distribution/candidate --report cli/target/distribution/candidate/managed-acceptance.json
+      - name: Native npm tarball and managed-launch acceptance
+        working-directory: .
+        run: python cli/npm_smoke.py --artifacts cli/target/distribution/candidate --report cli/target/distribution/candidate/npm-acceptance.json
+      - name: Record exact native CI provenance
+        working-directory: .
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python scripts/distribution/prepare_release.py record-ci --directory cli/target/distribution/candidate --target "$PLATFORM"
       - name: Prepare binary and checksum (no publication)
         env:
           EXECUTABLE: ${{ matrix.executable }}
@@ -139,7 +151,6 @@ jobs:
             cli/target/distribution/candidate/*.whl
             cli/target/distribution/candidate/*.tar.gz
             cli/target/distribution/candidate/*.json
-            cli/target/distribution/managed-acceptance.json
           if-no-files-found: error
           retention-days: 7
       # No release creation, tags, write token, or release-asset publication.

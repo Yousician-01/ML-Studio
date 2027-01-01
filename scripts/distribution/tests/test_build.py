@@ -62,6 +62,23 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(env["MLSTUDIO_STANDALONE_BUILD"], "1")
         self.assertEqual(env["NEXT_PUBLIC_API_BASE_URL"], "http://127.0.0.1:18000/api/v1")
 
+    def test_public_deployment_environment_cannot_replace_packaged_api_binding(self):
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(
+            os.environ,
+            {
+                "NEXT_PUBLIC_API_BASE_URL": "/api/v1",
+                "MLS_CONTROLLER_PUBLIC": "1",
+                "MLS_HOST_IDLE_ENABLED": "1",
+            },
+        ):
+            env = build.frontend_env(self.config)
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE_URL"], "http://127.0.0.1:18000/api/v1")
+        self.assertNotIn("MLS_CONTROLLER_PUBLIC", env)
+        self.assertNotIn("MLS_HOST_IDLE_ENABLED", env)
+
     def test_native_architecture_cannot_be_inferred_from_runner_label(self):
         with self.assertRaisesRegex(ValueError, "Native"):
             build.require_native(

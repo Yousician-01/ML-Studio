@@ -362,21 +362,33 @@ class Harness:
 
 
 def assets():
+    for endpoint in ("/__controller/presence", "/__controller/infrastructure/idle"):
+        try:
+            HTTP.open(FRONTEND + endpoint, timeout=5).close()
+        except urllib.error.HTTPError as error:
+            require(
+                error.code == 404, "Local application must not expose playground control routes"
+            )
+        else:
+            raise RuntimeError("Local application exposed a playground control route")
+
     with HTTP.open(FRONTEND, timeout=15) as response:
         html = response.read().decode()
     paths = re.findall(r'(?:src|href)="([^" ]+\.(?:js|css)(?:\?[^" ]*)?)"', html)
     require(any(".js" in p for p in paths), "No frontend JS assets in HTML")
     require(any(".css" in p for p in paths), "No frontend CSS assets in HTML")
+    api_binding_found = False
     for path in paths + ["/monaco/assets/editor.worker.js", "/monaco/LICENSE"]:
         require(
             path.startswith("/") and not path.startswith("//"),
             "Unexpected external asset",
         )
         with HTTP.open(FRONTEND + path, timeout=15) as response:
-            require(
-                response.status == 200 and response.read(1),
-                f"Empty/missing asset {path}",
-            )
+            content = response.read()
+            require(response.status == 200 and content, f"Empty/missing asset {path}")
+            if ".js" in path and API.encode() in content:
+                api_binding_found = True
+    require(api_binding_found, "Standalone frontend lost its local backend API binding")
     return len(paths) + 2
 
 

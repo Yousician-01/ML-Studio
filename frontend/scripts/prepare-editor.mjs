@@ -10,7 +10,7 @@ if (!existsSync(join(source, "min", "vs", "loader.js"))) throw new Error("Instal
 // those bytes. Bundle ESM (not the prebuilt AMD editor) with the patched npm copy.
 const require = createRequire(join(source, "package.json"));
 const sanitizer = join(dirname(require.resolve("dompurify")), "purify.es.mjs");
-if (!readFileSync(sanitizer, "utf8").includes("DOMPurify 3.4.17")) throw new Error("Expected the pinned patched DOMPurify version.");
+if (!readFileSync(sanitizer, "utf8").includes("DOMPurify 3.5.3")) throw new Error("Expected the pinned patched DOMPurify version.");
 cpSync(sanitizer, join(source, "esm", "vs", "base", "browser", "dompurify", "dompurify.js"));
 const destination = join(root, "public", "monaco");
 mkdirSync(destination, { recursive: true });

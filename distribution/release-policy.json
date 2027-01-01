@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "repository": "Yousician-01/ML-Studio",
+  "package": "@ml-studio/cli",
+  "application_version": "0.6.0",
+  "publication_enabled": false,
+  "enabled_targets": [
+    "windows-x64"
+  ],
+  "tag_template": "runtime-v{version}-{target}",
+  "allowed_hosts": [
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com"
+  ]
+}

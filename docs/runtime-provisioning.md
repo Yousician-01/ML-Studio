@@ -13,7 +13,8 @@ pins the exact manifest SHA256 and byte length, application version, host target
 artifact source and exact allowed HTTPS hosts. The release then pins every artifact.
 
 The descriptor must arrive through a channel already trusted independently of the
-artifact server: for Commit05, the reviewed versioned npm package can ship it.
+artifact server. The private [npm launcher](npm-launcher.md) implements bundled
+versioned descriptor delivery; production metadata/publication remain unconfigured.
 Downloading a manifest and trusting its own newly computed digest is **not** publisher
 authentication. Current manual mode treats the explicitly supplied local descriptor
 as the caller's trust assertion. There is no production catalog, signature service,
@@ -81,8 +82,8 @@ the already registered digest without reopening the original source. Existing
 process identity/nonce and ownership checks remain authoritative. Managed flags
 conflict with `--repo`, `--runtime-root` and arbitrary `--python` selection.
 
-Node remains external: pass its real executable with `--node`; the future wrapper
-should pass `process.execPath`. The CLI checks native architecture and the exact
+Node remains external: pass its real executable with `--node`; the npm wrapper
+passes `process.execPath`. The CLI checks native architecture and the exact
 versions with acceptance evidence in the release (currently 24.13.0). It does not
 claim all Node24 patches are tested. Inherited NODE_OPTIONS/NODE_PATH are removed
 from managed server launches. GitPython is configured for absent Git; no Git,

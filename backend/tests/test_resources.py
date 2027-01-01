@@ -266,3 +266,25 @@ def test_bridge_rejects_missing_declared_frontend_origin(monkeypatch):
     bridge = load_bridge()
     with pytest.raises(bridge.BridgeError, match="CORS"):
         bridge.main()
+
+
+def test_public_deployment_flags_do_not_change_installed_local_application(monkeypatch, tmp_path):
+    from mlstudio.db.resources import alembic_config
+    from mlstudio.main import create_app
+
+    root = stage_resources(tmp_path / "wheel-resources")
+    monkeypatch.setenv("MLSTUDIO_RESOURCE_ROOT", str(root))
+    monkeypatch.setenv("MLS_CONTROLLER_PUBLIC", "1")
+    monkeypatch.setenv("MLS_HOST_IDLE_ENABLED", "1")
+    settings = Settings(
+        environment="test", home=tmp_path / "local-workspace", code_execution_enabled=True
+    )
+    config = alembic_config(settings)
+    command.upgrade(config, "head")
+    assert revision.required_heads(settings) == ("0009_multiclass",)
+    assert settings.code_execution_enabled is True
+    assert settings.max_csv_upload_bytes == 50 * 1024 * 1024
+    assert all(
+        not getattr(route, "path", "").startswith("/__controller")
+        for route in create_app(settings).routes
+    )

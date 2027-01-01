@@ -131,6 +131,10 @@ def main():
     descriptor(artifacts, trust)
     harness = ManagedHarness(binary, node, directory, trust)
     report = {
+        "target": release["target"],
+        "source_revision": release["source_revision"],
+        "source_sha256": release["source_sha256"],
+        "release_sha256": hashlib.sha256((source / "release.json").read_bytes()).hexdigest(),
         "host": os.name,
         "developer_tools_on_production_path": False,
         "source_kind": "local artifacts (not network performance)",

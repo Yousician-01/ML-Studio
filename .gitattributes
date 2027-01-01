@@ -7,3 +7,6 @@ deploy/container/** text eol=lf
 
 # AWS host scripts and service files must use Linux line endings.
 deploy/aws/** text eol=lf
+
+# npm executable shebangs must stay portable across Windows/Unix packaging.
+packages/cli/bin/*.cjs text eol=lf
