@@ -729,18 +729,16 @@ mod tests {
     }
 
     #[test]
-    fn actual_local_candidate_when_available() {
-        // Build products are intentionally untracked; exercise the real development
-        // candidate on the native builder when it is available, never a CI input.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/distribution/local-candidate-v2/release.json");
-        let Ok(bytes) = fs::read(path) else {
-            return;
-        };
+    #[ignore = "optional development-candidate diagnostic; requires MLS_ARCHIVE_CANDIDATE_DIR"]
+    fn actual_local_development_candidate() {
+        // Mandatory release acceptance uses freshly built native archives in CI.
+        // This diagnostic never silently succeeds when its external input is absent.
+        let directory = std::env::var_os("MLS_ARCHIVE_CANDIDATE_DIR")
+            .expect("Set MLS_ARCHIVE_CANDIDATE_DIR to a native dirty development candidate");
+        let bytes = fs::read(Path::new(&directory).join("release.json"))
+            .expect("Development candidate release.json must exist");
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        if value["target"].as_str() != Some(host_target().unwrap()) {
-            return;
-        }
+        assert_eq!(value["target"].as_str(), Some(host_target().unwrap()));
         let (_, mut trust) = fixture();
         trust.manifest.bytes = bytes.len() as u64;
         trust.manifest.sha256 = hex(&Sha256::digest(&bytes));

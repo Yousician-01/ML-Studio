@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import shutil
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -76,9 +77,13 @@ def extract_python(archive, destination):
                 )
             ):
                 raise ValueError("Unsafe interpreter archive path")
-            if name.casefold() in seen:
+            # The pinned Linux archive contains valid case-distinct terminfo aliases.
+            # Match the Rust extractor: Linux is case-sensitive; Windows/macOS are
+            # conservatively collision-checked without relaxing exact duplicates.
+            key = name if sys.platform == "linux" else name.casefold()
+            if key in seen:
                 raise ValueError("Duplicate interpreter member")
-            seen.add(name.casefold())
+            seen.add(key)
             if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
                 raise ValueError("Special interpreter member")
             if member.issym() or member.islnk():

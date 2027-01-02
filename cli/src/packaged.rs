@@ -64,6 +64,7 @@ pub struct Package {
     pub frontend_root: PathBuf,
     pub frontend_entry: PathBuf,
     pub bridge: PathBuf,
+    #[cfg(windows)]
     pub node_signals: PathBuf,
     pub python: PathBuf,
 }
@@ -314,6 +315,7 @@ pub fn load(root: &Path) -> Result<Package> {
         frontend_root,
         frontend_entry,
         bridge,
+        #[cfg(windows)]
         node_signals,
         python,
     })
@@ -387,6 +389,13 @@ mod tests {
         assert_eq!(package.manifest_sha256.len(), 64);
         assert!(!package.python.exists());
         assert!(package.frontend_entry.is_file());
+    }
+
+    #[test]
+    fn node_signal_adapter_remains_required_on_every_platform() {
+        let fixture = Fixture::new();
+        fs::remove_file(fixture.0.join("app/cli/node-signals.cjs")).unwrap();
+        assert!(load(&fixture.0).is_err());
     }
 
     #[test]
