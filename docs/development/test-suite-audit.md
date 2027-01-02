@@ -40,6 +40,17 @@ macOS artifact-contract step exposed the same lexical /var assumption in the
 Python archive fixture; its owned temporary root is now resolved as well. No
 production extractor is relaxed.
 
+The final native matrix passed on commit 24b591d, but Contributor CI run
+53201086004 failed one of 790 backend tests: scoreless Code reporting exceeded
+the unchanged 20-second test wait. Local reproduction before correction passed
+in 3.53 seconds, so the CI timing cannot be reproduced or attributed conclusively
+to a deadlock. Static inspection established an unnecessary unconditional
+sklearn.metrics import on the scoreless binary-report path. Import roc_auc_score
+only when valid scores and both classes require it; metric/report semantics stay
+unchanged. A focused regression rejects sklearn imports on that scoreless path.
+Existing real execution/reporting tests and their deadlines remain intact.
+Native Contributor CI must confirm the correction; no retry-only fix is claimed.
+
 ## Inventory and entry points
 
 Counts below are static test definitions (AST for Python, top-level test() for
@@ -48,7 +59,7 @@ are not counted as test modules. Source/generated fixtures are retained.
 
 | Suite | Test modules | Definitions before -> after | Entry/CI |
 | --- | ---: | ---: | --- |
-| Backend |40|339 ->339|backend: python -m pytest; Contributor CI. Collection:790 cases, unchanged |
+| Backend |40|339 ->340|backend: python -m pytest; Contributor CI. Collection:790 ->791 cases |
 | Frontend |21|100 ->100|frontend: npm test; typecheck/lint/build; Contributor CI |
 | npm launcher |1|12 ->14|node --test packages/cli/tests/*.test.cjs; native CLI workflow |
 | Distribution |6|47 ->49|python -m unittest discover -s scripts/distribution/tests -p 'test_*.py'; CLI workflow |
@@ -57,7 +68,7 @@ are not counted as test modules. Source/generated fixtures are retained.
 | AWS |5|44 ->44|PYTHONPATH=backend/src python -m pytest deploy/aws/tests; deployment gate, not npm CI |
 | Container |1|9 ->9|python -m unittest discover -s deploy/container/tests -p 'test_*.py'; host-side checks |
 
-No tests are deleted. Five regressions are added. One optional diagnostic is
+No tests are deleted. Six regressions are added. One optional diagnostic is
 renamed/classified explicitly; it is not removed or substituted for release gates.
 Windows Rust collection before: 50 pass,1 ignored (51 cases). After: 50 pass,
 2 explicitly ignored diagnostics (52 cases), plus the selected diagnostic is run

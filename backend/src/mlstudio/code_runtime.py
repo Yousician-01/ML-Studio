@@ -221,7 +221,6 @@ def classification_scores(model, features, positive_class):
 def report_classification(*, y_true, y_pred, labels, scores=None):
     """labels=[negative, positive]; scores must increase toward the positive class."""
     import numpy as np
-    from sklearn.metrics import roc_auc_score
 
     if len(labels) >= 3:
         if scores is not None:
@@ -257,6 +256,9 @@ def report_classification(*, y_true, y_pred, labels, scores=None):
         if any(not _number(v.item() if hasattr(v, "item") else v) for v in values):
             raise ValueError("Scores must be finite numeric values.")
         if len(np.unique(encoded[0])) == 2:
+            # Scoreless reports do not need the expensive sklearn/scipy import.
+            from sklearn.metrics import roc_auc_score
+
             auc, reason = float(roc_auc_score(encoded[0], values.astype(float))), None
     _publish(
         evaluation={

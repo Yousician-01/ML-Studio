@@ -116,3 +116,28 @@ def test_historical_report_frozen_and_tampering_detected(client, settings):
     artifact.write_text("{}", encoding="utf-8")
     changed = client.get(f"{path}/{run['id']}/evaluation").json()
     assert changed["status"] == "unavailable_or_corrupt" and changed["report"] is None
+
+
+def test_scoreless_binary_reporting_does_not_load_auc_dependency(monkeypatch):
+    import builtins
+
+    from mlstudio import code_runtime
+
+    original_import = builtins.__import__
+    reports = []
+
+    def without_auc(name, *args, **kwargs):
+        if name == "sklearn" or name.startswith("sklearn."):
+            pytest.fail("Scoreless binary reporting must not load scikit-learn.")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_auc)
+    monkeypatch.setattr(code_runtime, "_publish", lambda **report: reports.append(report))
+    code_runtime.report_classification(y_true=[0, 1], y_pred=[0, 1], labels=[0, 1])
+    evaluation = reports[0]["evaluation"]
+    assert evaluation["confusion_matrix"]["values"] == [[1, 0], [0, 1]]
+    assert evaluation["metrics"]["accuracy"] == 1
+    assert evaluation["metrics"]["roc_auc"] is None
+    assert (
+        evaluation["roc_auc_unavailable_reason"] == "No compatible continuous score is available."
+    )
